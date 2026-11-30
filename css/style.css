@@ -252,3 +252,22 @@ svg.chart { width: 100%; height: auto; display: block; }
   .topbar { flex-wrap: wrap; gap: 8px; padding: 10px 14px; }
   main { padding: 18px 14px 60px; }
 }
+
+/* ---------- Classes (Học sinh) ---------- */
+.class-tabs { gap: 8px; margin-bottom: 18px; }
+.class-tab {
+  display: inline-flex; gap: 8px; align-items: baseline;
+  padding: 9px 18px; border-radius: 12px; border: 1px solid var(--line);
+  background: #fff; color: var(--ink); text-decoration: none; font: inherit; font-size: .95rem; cursor: pointer;
+}
+.class-tab span { color: var(--muted); font-size: .85rem; }
+.class-tab:hover { border-color: var(--accent); }
+.class-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.class-tab.active span { color: rgba(255,255,255,.75); }
+.class-tab.add { background: transparent; border-style: dashed; color: var(--accent); font-weight: 600; }
+.serif-title { font-family: var(--serif); font-size: 1.45rem; font-weight: 600; }
+.add-grid { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 12px; align-items: end; margin-top: 8px; }
+.move-sel { width: auto; padding: 5px 8px; font-size: .82rem; border-radius: 8px; }
+.created-box { margin-top: 20px; padding: 14px 16px; border-radius: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; }
+.created-box table.list td { padding: 5px 8px; }
+@media (max-width: 900px) { .add-grid { grid-template-columns: 1fr; } }
