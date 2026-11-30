@@ -7,8 +7,8 @@
 //    ⚠️ TUYỆT ĐỐI KHÔNG dùng "secret" / "service_role" key ở đây.
 // =====================================================================
 
-export const SUPABASE_URL = 'https://YOUR-PROJECT-ID.supabase.co';
-export const SUPABASE_KEY = 'YOUR-PUBLISHABLE-OR-ANON-KEY';
+export const SUPABASE_URL = 'https://edbdphtvtftyuocrtcgx.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_...dán đủ key...';
 
 // Đuôi email "ảo" gắn sau tên đăng nhập của học sinh (học sinh không cần biết).
 // vd: anh.oi10 → anh.oi10@hocsinh.ieltslab.app. Không có email nào được gửi đi.
