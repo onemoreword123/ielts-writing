@@ -225,6 +225,77 @@ async function setSession(session) {
   return true;
 }
 
+// ---------- Chế độ cho phép dán (giáo viên bật/tắt) ----------
+const FOREVER = '2999-12-31T00:00:00Z';
+async function fetchPasteSetting() {
+  const { data, error } = await sb.from('app_settings').select('allow_paste_until').eq('id', 1).maybeSingle();
+  if (error) return { until: 0, error };
+  return { until: data?.allow_paste_until ? new Date(data.allow_paste_until).getTime() : 0, error: null };
+}
+const isForever = (t) => t > Date.now() + 365 * 24 * 3600e3;
+const hhmm = (t) => new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+function pasteStatusText(t) {
+  if (!t || t <= Date.now()) return null;
+  return isForever(t) ? 'cho đến khi giáo viên tắt' : `đến ${hhmm(t)}`;
+}
+
+let pillTimer = null;
+async function refreshPastePill() {
+  const pill = document.getElementById('paste-pill');
+  if (!pill) return;
+  if (!state.profile || state.profile.role !== 'teacher') { pill.hidden = true; return; }
+  pill.hidden = false;
+  const { until, error } = await fetchPasteSetting();
+  pill.dataset.until = String(until);
+  pill.dataset.error = error ? '1' : '';
+  const st = pasteStatusText(until);
+  pill.classList.toggle('on', !!st);
+  pill.textContent = error ? '📋 Dán: chưa cài' : st ? `📋 Đang cho phép dán ${isForever(until) ? '' : '· ' + hhmm(until)}` : '🔒 Đang chặn dán';
+}
+
+async function openPasteControl() {
+  const pill = document.getElementById('paste-pill');
+  if (pill.dataset.error) {
+    await modal({
+      title: 'Chưa cài chức năng cho phép dán',
+      body: '<p>Hãy chạy đoạn SQL "app_settings" trong Supabase → SQL Editor (Claude đã gửi cho bạn), rồi tải lại trang.</p>',
+    });
+    return;
+  }
+  const until = Number(pill.dataset.until || 0);
+  const st = pasteStatusText(until);
+  let picked = null;
+  const choice = await modal({
+    title: '📋 Chế độ dán văn bản',
+    body: `
+      <p>Hiện tại: ${st ? `<strong style="color:var(--ok)">học sinh được phép dán ${esc(st)}</strong>` : '<strong>đang chặn dán</strong> (mặc định)'}.</p>
+      <p class="small muted">Áp dụng cho tất cả học sinh, có hiệu lực trong vòng 30 giây (kể cả với em đang viết dở). Dù được phép, số lần dán vẫn được ghi vào bài để bạn biết khi chấm. Hết giờ hẹn, web tự quay lại chặn dán.</p>
+      <div class="paste-choices">
+        <button class="btn ghost" data-v="20">Cho phép 20 phút</button>
+        <button class="btn ghost" data-v="40">Cho phép 40 phút</button>
+        <button class="btn ghost" data-v="60">Cho phép 60 phút</button>
+        <button class="btn ghost" data-v="forever">Cho phép đến khi tôi tắt</button>
+      </div>`,
+    actions: [
+      { label: 'Đóng', value: null, cls: 'ghost' },
+      ...(st ? [{ label: '🔒 Chặn dán lại ngay', value: 'off', cls: 'orange' }] : []),
+    ],
+    onMount: (root) => {
+      root.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
+        picked = b.dataset.v;
+        root.querySelector('.actions button').click();
+      }));
+    },
+  });
+  const v = picked || choice;
+  if (!v) return;
+  const iso = v === 'off' ? null : v === 'forever' ? FOREVER : new Date(Date.now() + Number(v) * 60000).toISOString();
+  const { error } = await sb.from('app_settings').upsert({ id: 1, allow_paste_until: iso });
+  if (error) { toast('Không lưu được: ' + error.message, 'error', 7000); return; }
+  toast(v === 'off' ? '🔒 Đã chặn dán lại' : v === 'forever' ? '📋 Đã cho phép dán (đến khi bạn tắt)' : `📋 Đã cho phép dán trong ${v} phút`, 'ok', 4000);
+  refreshPastePill();
+}
+
 function renderNav() {
   if (!state.user || !state.profile) { $topbar.hidden = true; return; }
   $topbar.hidden = false;
@@ -235,7 +306,10 @@ function renderNav() {
     : [['#/home', 'Đề bài & bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
+  refreshPastePill();
+  if (!pillTimer) pillTimer = setInterval(refreshPastePill, 30000);
 }
+document.getElementById('paste-pill')?.addEventListener('click', () => openPasteControl());
 
 document.getElementById('logout').addEventListener('click', async () => {
   await sb.auth.signOut();
@@ -427,6 +501,9 @@ async function viewWrite(ctx) {
     if (orig && orig.prompt_id === promptId) initialText = orig.content; else rev = null;
   }
 
+  let pasteUntil = (await fetchPasteSetting()).until;
+  if (!ctx.alive()) return;
+  const pasteAllowed = () => pasteUntil > Date.now();
   const key = `iwl-draft:${state.user.id}:${promptId}:${rev || 0}`;
   const existing = loadDraft(key);
   const d = existing || {
@@ -443,7 +520,7 @@ async function viewWrite(ctx) {
         <strong>Quy định làm bài</strong>
         <ul>
           <li>Tự viết 100%. <strong>Không dùng AI</strong> (ChatGPT, Gemini…), Google Dịch, Grammarly hay bất kỳ công cụ sửa lỗi nào.</li>
-          <li>Không dán (paste) văn bản vào bài. Việc dán sẽ bị chặn và ghi lại.</li>
+          <li>${pasteAllowed() ? 'Giáo viên đang <strong>tạm cho phép dán</strong>, nhưng mỗi lần dán vẫn được ghi lại.' : 'Không dán (paste) văn bản vào bài. Việc dán sẽ bị chặn và ghi lại.'}</li>
           <li>Số lần rời khỏi trang, thời gian làm bài và gợi ý đã dùng đều được ghi lại cho giáo viên.</li>
           <li>Bài viết bằng AI sẽ không giúp bạn tiến bộ, và giáo viên sẽ không chấm.</li>
         </ul>
@@ -480,6 +557,7 @@ async function viewWrite(ctx) {
 
   $app.innerHTML = `
     <div class="ai-banner">🚫 <span><strong>Không dùng AI, Google Dịch hay công cụ sửa lỗi.</strong> Hãy tự viết. Đó là cách duy nhất để tiến bộ.</span></div>
+    <div id="paste-banner"></div>
     <div class="write-layout">
       <div class="card prompt-pane">
         <div class="row" style="gap:6px;margin-bottom:8px">
@@ -575,25 +653,48 @@ async function viewWrite(ctx) {
   }, 1000);
   onCleanup(() => clearInterval(iv));
 
-  // Chặn dán / kéo thả
-  const blockPaste = (e) => {
-    e.preventDefault();
+  // Chặn dán / kéo thả (trừ khi giáo viên đang cho phép)
+  let pasteShown = null;
+  const renderPasteBanner = () => {
+    const on = pasteAllowed();
+    if (on === pasteShown) return;
+    pasteShown = on;
+    const el = document.getElementById('paste-banner');
+    if (el) el.innerHTML = on ? `<div class="paste-banner">📋 Giáo viên đang <strong>cho phép dán</strong> ${esc(pasteStatusText(pasteUntil))}. Mỗi lần dán vẫn được ghi lại.</div>` : '';
+  };
+  renderPasteBanner();
+  const ivPaste = setInterval(async () => {
+    const r = await fetchPasteSetting();
+    if (!ctx.alive()) return;
+    pasteUntil = r.until;
+    pasteShown = null;
+    renderPasteBanner();
+  }, 30000);
+  const ivPasteTick = setInterval(renderPasteBanner, 1000);
+  onCleanup(() => { clearInterval(ivPaste); clearInterval(ivPasteTick); });
+
+  let justPasted = false;
+  const onPaste = (e) => {
     d.paste++;
     saveDraft(key, d);
     updateUI();
+    if (pasteAllowed()) { justPasted = true; return; }
+    e.preventDefault();
     toast('⚠️ Không được dán văn bản vào bài. Hãy tự viết!', 'warn', 4000);
   };
-  ta.addEventListener('paste', blockPaste);
-  ta.addEventListener('drop', blockPaste);
+  ta.addEventListener('paste', onPaste);
+  ta.addEventListener('drop', onPaste);
   ta.addEventListener('beforeinput', (e) => {
-    if (/^insertFrom(Paste|Drop|PasteAsQuotation)/.test(e.inputType || '')) e.preventDefault();
+    if (/^insertFrom(Paste|Drop|PasteAsQuotation)/.test(e.inputType || '') && !pasteAllowed()) e.preventDefault();
   });
   let prevLen = ta.value.length;
   ta.addEventListener('input', (e) => {
     const diff = ta.value.length - prevLen;
-    if (diff > 40 && !/^(history|delete)/.test(e.inputType || '')) {
+    if (justPasted) {
+      justPasted = false;
+    } else if (diff > 40 && !/^(history|delete)/.test(e.inputType || '')) {
       d.paste++;
-      toast('⚠️ Phát hiện một đoạn văn bản dài được chèn vào cùng lúc. Việc này đã được ghi lại.', 'warn', 4500);
+      if (!pasteAllowed()) toast('⚠️ Phát hiện một đoạn văn bản dài được chèn vào cùng lúc. Việc này đã được ghi lại.', 'warn', 4500);
     }
     prevLen = ta.value.length;
     updateUI();

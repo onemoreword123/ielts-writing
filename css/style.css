@@ -271,3 +271,18 @@ svg.chart { width: 100%; height: auto; display: block; }
 .created-box { margin-top: 20px; padding: 14px 16px; border-radius: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; }
 .created-box table.list td { padding: 5px 8px; }
 @media (max-width: 900px) { .add-grid { grid-template-columns: 1fr; } }
+
+/* ---------- Chế độ cho phép dán ---------- */
+.paste-pill {
+  font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer;
+  padding: 5px 12px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.08); color: #fff;
+}
+.paste-pill:hover { background: rgba(255,255,255,.18); }
+.paste-pill.on { background: #16a34a; border-color: #16a34a; }
+.paste-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.paste-choices .btn { justify-content: center; }
+.paste-banner {
+  background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534;
+  padding: 8px 12px; border-radius: 8px; font-size: .86rem; margin-bottom: 12px;
+}
