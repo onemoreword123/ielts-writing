@@ -43,12 +43,12 @@ function toast(msg, type = '', ms = 3200) {
 }
 
 const openModals = new Set();
-function modal({ title, body, actions = [{ label: 'Đóng', value: true }], dismissable = true, onMount }) {
+function modal({ title, body, actions = [{ label: 'Đóng', value: true }], dismissable = true, onMount, wide = false }) {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop';
     wrap.innerHTML = `
-      <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal${wide ? ' wide' : ''}" role="dialog" aria-modal="true">
         ${title ? `<h2>${title}</h2>` : ''}
         <div class="modal-body">${body || ''}</div>
         <div class="actions">
@@ -225,6 +225,13 @@ async function setSession(session) {
   return true;
 }
 
+// Gợi ý khi CSDL chưa được cập nhật bản mới
+function dbHint(error) {
+  const m = error?.message || String(error);
+  if (/column|relation|does not exist|schema cache/i.test(m)) return 'Cơ sở dữ liệu chưa được cập nhật. Hãy chạy lại file schema.sql mới trong Supabase → SQL Editor. (' + m + ')';
+  return 'Lỗi: ' + m;
+}
+
 // ---------- Chế độ cho phép dán (giáo viên bật/tắt) ----------
 const FOREVER = '2999-12-31T00:00:00Z';
 async function fetchPasteSetting() {
@@ -302,8 +309,8 @@ function renderNav() {
   document.getElementById('user-name').textContent =
     state.profile.full_name + (state.profile.role === 'teacher' ? ' (Giáo viên)' : '');
   const links = state.profile.role === 'teacher'
-    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/prompts', 'Đề bài'], ['#/t/students', 'Học sinh'], ['#/t/stats', 'Thống kê lỗi']]
-    : [['#/home', 'Đề bài & bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
+    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/prompts', 'Đề bài'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
+    : [['#/home', 'Đề bài & bài đã nộp'], ['#/templates', 'Mẫu câu'], ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
   refreshPastePill();
@@ -366,6 +373,7 @@ const routes = [
   [/^#\/write\/(\d+)$/, 'student', viewWrite],
   [/^#\/result\/(\d+)$/, 'any', viewResult],
   [/^#\/stats$/, 'student', viewMyStats],
+  [/^#\/templates$/, 'any', viewTemplates],
   [/^#\/t\/queue$/, 'teacher', viewQueue],
   [/^#\/t\/grade\/(\d+)$/, 'teacher', viewGrade],
   [/^#\/t\/prompts$/, 'teacher', viewPrompts],
@@ -466,7 +474,7 @@ async function viewStudentHome(ctx) {
             ${mine.length ? ` · đã viết ${mine.length} lần${best ? `, cao nhất ${fmtBand(best)}` : ''}` : ''}</div>
           <div class="row"><a class="btn" href="#/write/${p.id}">Viết bài</a></div>
         </div>`;
-    }).join('') : '<div class="empty">Chưa có đề nào.</div>';
+    }).join('') : '<div class="empty">Giáo viên chưa mở đề nào cho lớp của bạn.</div>';
   };
   renderList('all');
   document.querySelectorAll('#ftabs button').forEach((b) => b.addEventListener('click', () => {
@@ -486,13 +494,41 @@ function saveDraft(key, d) {
   try { localStorage.setItem(key, JSON.stringify(d)); } catch { /* bộ nhớ đầy/bị chặn */ }
 }
 
+// Hiển thị mẫu câu: [chỗ cần điền] được tô màu
+function templateLinesHTML(content) {
+  return (content || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) =>
+    `<li>${esc(l).replace(/\[([^\]]+)\]/g, '<span class="ph">[$1]</span>')}</li>`).join('');
+}
+function templatesHTML(list) {
+  if (!list.length) return '<div class="empty">Chưa có mẫu câu cho dạng bài này.</div>';
+  return list.map((t) => `
+    <div class="tpl-section">
+      <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}</div>
+      <ul class="tpl-lines">${templateLinesHTML(t.content)}</ul>
+    </div>`).join('');
+}
+function vocabChipsHTML(text) {
+  const items = String(text || '').split(/\s*[•·;\n,]\s*/).map((x) => x.trim()).filter(Boolean);
+  return `<div class="vocab-chips">${items.map((w) => `<span class="vocab-chip">${esc(w)}</span>`).join('')}</div>`;
+}
+function readingLinksHTML(links) {
+  const list = (Array.isArray(links) ? links : []).filter((l) => l && l.url);
+  if (!list.length) return '';
+  return `
+    <div class="reading-box">
+      <div class="reading-head">📖 Bài đọc về chủ đề này</div>
+      <p class="small muted" style="margin:2px 0 8px">Đọc để lấy ý tưởng và từ vựng. Bài đọc mở ở tab mới, việc này <strong>không</strong> bị tính là rời trang.</p>
+      ${list.map((l, i) => `<a class="reading-link" href="${esc(l.url)}" target="_blank" rel="noopener" data-reading="${i}">${esc(l.title || l.url)} ↗</a>`).join('')}
+    </div>`;
+}
+
 async function viewWrite(ctx) {
   const promptId = Number(ctx.params[0]);
   let rev = ctx.query.get('rev') ? Number(ctx.query.get('rev')) : null;
   const { data: p, error } = await sb.from('prompts').select('*').eq('id', promptId).maybeSingle();
   if (!ctx.alive()) return;
   if (error) throw error;
-  if (!p) { renderError('Không tìm thấy đề bài.'); return; }
+  if (!p) { renderError('Không tìm thấy đề bài, hoặc đề chưa được mở cho lớp của bạn.'); return; }
 
   let initialText = '';
   if (rev) {
@@ -501,58 +537,29 @@ async function viewWrite(ctx) {
     if (orig && orig.prompt_id === promptId) initialText = orig.content; else rev = null;
   }
 
-  let pasteUntil = (await fetchPasteSetting()).until;
+  const [pasteRes, tplRes] = await Promise.all([
+    fetchPasteSetting(),
+    sb.from('sentence_templates').select('*').eq('task_type', p.task_type).order('sort_order'),
+  ]);
   if (!ctx.alive()) return;
+  let pasteUntil = pasteRes.until;
   const pasteAllowed = () => pasteUntil > Date.now();
+  const templates = (tplRes.data || []).filter((t) => !t.category || t.category === p.category);
+
   const key = `iwl-draft:${state.user.id}:${promptId}:${rev || 0}`;
   const existing = loadDraft(key);
-  const d = existing || {
-    content: initialText, elapsed: 0, paste: 0, tabs: 0, away: 0,
-    hints: [], progress: [], startedAt: null, leftAt: null,
+  const d = {
+    content: initialText, elapsed: 0, paste: 0, tabs: 0, away: 0, hints: [], progress: [],
+    startedAt: null, leftAt: null, readingOpens: 0, readingSec: 0,
+    ...(existing || {}),
   };
-
-  const ok = await modal({
-    title: '✍️ Trước khi bắt đầu',
-    dismissable: false,
-    body: `
-      <p><strong>${esc(p.title)}</strong> · ${p.task_type === 'task1' ? 'Task 1' : 'Task 2'} · ${p.time_limit_min} phút · tối thiểu ${p.min_words} từ</p>
-      <div class="warn-box">
-        <strong>Quy định làm bài</strong>
-        <ul>
-          <li>Tự viết 100%. <strong>Không dùng AI</strong> (ChatGPT, Gemini…), Google Dịch, Grammarly hay bất kỳ công cụ sửa lỗi nào.</li>
-          <li>${pasteAllowed() ? 'Giáo viên đang <strong>tạm cho phép dán</strong>, nhưng mỗi lần dán vẫn được ghi lại.' : 'Không dán (paste) văn bản vào bài. Việc dán sẽ bị chặn và ghi lại.'}</li>
-          <li>Số lần rời khỏi trang, thời gian làm bài và gợi ý đã dùng đều được ghi lại cho giáo viên.</li>
-          <li>Bài viết bằng AI sẽ không giúp bạn tiến bộ, và giáo viên sẽ không chấm.</li>
-        </ul>
-      </div>
-      ${existing ? '<div class="info-box" style="margin-top:12px">Bạn có một bản nháp đang dở cho đề này. Bài và đồng hồ sẽ được khôi phục.</div>' : ''}
-      ${rev ? '<div class="info-box" style="margin-top:12px">Bạn đang <strong>viết lại</strong> bài đã được chấm. Hãy sửa các lỗi giáo viên đã chỉ ra.</div>' : ''}
-      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-weight:500">
-        <input type="checkbox" id="pledge" style="margin-top:4px">
-        <span>Tôi cam kết tự viết bài này, không dùng AI hay công cụ hỗ trợ viết.</span>
-      </label>`,
-    actions: [{ label: 'Quay lại', value: false, cls: 'ghost' }, { label: 'Bắt đầu viết', value: true }],
-    onMount: (root) => {
-      const btn = root.querySelectorAll('.actions button')[1];
-      btn.disabled = true;
-      root.querySelector('#pledge').addEventListener('change', (e) => { btn.disabled = !e.target.checked; });
-    },
-  });
-  if (!ctx.alive()) return;
-  if (!ok) { location.hash = '#/home'; return; }
-
-  if (!d.startedAt) d.startedAt = new Date().toISOString();
-  if (d.leftAt) {
-    const sec = Math.round((Date.now() - d.leftAt) / 1000);
-    d.tabs++; d.away += sec; d.leftAt = null;
-  }
-  saveDraft(key, d);
+  const resuming = !!(existing && existing.startedAt);
 
   const limit = p.time_limit_min * 60;
   const hintDefs = [
-    [1, 'Câu hỏi gợi mở', p.hint_questions],
-    [2, 'Gợi ý dàn ý', p.hint_outline],
-    [3, 'Từ vựng gợi ý', p.hint_vocab],
+    [1, 'Câu hỏi gợi mở', p.hint_questions, 'q'],
+    [2, 'Gợi ý dàn ý', p.hint_outline, 'o'],
+    [3, 'Từ vựng gợi ý', p.hint_vocab, 'v'],
   ].filter((h) => (h[2] || '').trim());
 
   $app.innerHTML = `
@@ -564,48 +571,88 @@ async function viewWrite(ctx) {
           <span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>
           ${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}
           ${rev ? '<span class="badge">Viết lại</span>' : ''}
+          <span class="small muted">⏱ ${p.time_limit_min} phút · tối thiểu ${p.min_words} từ</span>
         </div>
         <h2>${esc(p.title)}</h2>
         <div class="prompt-text">${esc(p.prompt)}</div>
         ${p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">` : ''}
+        ${readingLinksHTML(p.reading_links)}
         <hr style="border:none;border-top:1px solid var(--line);margin:18px 0">
         <h3>Bí ý tưởng?</h3>
+        <button class="btn ghost small tpl-btn" id="open-tpl" type="button">📐 Mẫu câu cho dạng bài này (${templates.length})</button>
         ${hintDefs.length ? `
-          <p class="small muted">Gợi ý sẽ được ghi lại cho giáo viên. Hãy thử tự nghĩ trước nhé!</p>
-          <div class="hint-buttons">${hintDefs.map(([lv, name]) => `<button class="btn ghost small" data-hint="${lv}">Gợi ý ${lv}: ${name}</button>`).join('')}</div>
-          <div id="hint-area" class="stack" style="margin-top:12px"></div>` : '<p class="small muted">Đề này chưa có gợi ý.</p>'}
+          <p class="small muted" style="margin-top:10px">Gợi ý bên dưới sẽ được ghi lại cho giáo viên. Hãy thử tự nghĩ trước nhé!</p>
+          <div class="hint-buttons">${hintDefs.map(([lv, name, , t]) => `<button class="btn ghost small hint-btn-${t}" data-hint="${lv}">Gợi ý ${lv}: ${name}</button>`).join('')}</div>
+          <div id="hint-area" class="stack" style="margin-top:12px"></div>` : '<p class="small muted" style="margin-top:10px">Đề này chưa có gợi ý.</p>'}
       </div>
-      <div>
+      <div class="writer-wrap">
         <div class="writer-bar">
-          <span>⏱ <span class="timer" id="timer">--:--</span></span>
+          <span class="timer-box">⏱ <span class="timer-label" id="timer-label">Thời gian</span>
+            <span class="timer" id="timer">--:--</span><span class="timer-total" id="timer-total"></span></span>
           <span class="wordcount" id="wc">0 từ</span>
           <span class="small muted" id="monitor"></span>
           <span class="spacer"></span>
-          <button class="btn orange" id="submit">Nộp bài</button>
+          <button class="btn orange" id="submit" disabled>Nộp bài</button>
         </div>
         <textarea class="essay" id="essay" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
-          placeholder="Bắt đầu viết bài của bạn ở đây…"></textarea>
+          placeholder="Bắt đầu viết bài của bạn ở đây…" disabled></textarea>
         <div class="small muted" style="margin-top:6px">Bài được tự động lưu nháp trên máy này.</div>
+
+        <div class="start-overlay" id="start-overlay">
+          <div class="start-card">
+            <div class="big-timer">${resuming ? fmtDuration(Math.max(0, limit - d.elapsed)) : fmtDuration(limit)}</div>
+            ${resuming
+              ? `<h2>Tiếp tục bài đang viết dở</h2><p>Bạn đã dùng <strong>${fmtDuration(d.elapsed)}</strong>. Bấm <strong>Tiếp tục viết</strong> để đồng hồ chạy tiếp.</p>`
+              : `<h2>Đọc kỹ đề bài trước đã 👈</h2><p>Đồng hồ <strong>${p.time_limit_min} phút</strong> chỉ bắt đầu chạy khi bạn bấm <strong>Bắt đầu viết</strong>. Bạn có thể đọc đề, bài đọc và mẫu câu trước.</p>`}
+            ${rev ? '<div class="info-box" style="margin:10px 0">Bạn đang <strong>viết lại</strong> bài đã được chấm. Hãy sửa các lỗi giáo viên đã chỉ ra.</div>' : ''}
+            <ul class="start-rules">
+              <li>Tự viết 100%. <strong>Không dùng AI</strong>, Google Dịch, Grammarly hay công cụ sửa lỗi.</li>
+              <li>${pasteAllowed() ? 'Giáo viên đang <strong>tạm cho phép dán</strong>, nhưng mỗi lần dán vẫn được ghi lại.' : 'Không dán (paste) văn bản vào bài. Việc dán sẽ bị chặn và ghi lại.'}</li>
+              <li>Hết giờ bạn vẫn viết tiếp được, nhưng thời gian thêm sẽ được ghi lại.</li>
+            </ul>
+            <label class="pledge"><input type="checkbox" id="pledge"> <span>Tôi cam kết tự viết bài này, không dùng AI hay công cụ hỗ trợ viết.</span></label>
+            <div class="row" style="justify-content:center;margin-top:14px">
+              <a class="btn ghost" href="#/home">Quay lại</a>
+              <button class="btn orange" id="start-btn" disabled>${resuming ? '▶ Tiếp tục viết' : '▶ Bắt đầu viết'}</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>`;
 
   const ta = document.getElementById('essay');
   const $timer = document.getElementById('timer');
+  const $timerLabel = document.getElementById('timer-label');
+  const $timerTotal = document.getElementById('timer-total');
   const $wc = document.getElementById('wc');
   const $mon = document.getElementById('monitor');
   ta.value = d.content || '';
   let submitted = false;
+  let started = false;
   let warned5 = d.elapsed >= limit - 300;
   let warned0 = d.elapsed >= limit;
 
+  // ----- Mẫu câu
+  document.getElementById('open-tpl').addEventListener('click', () => {
+    modal({
+      title: `📐 Mẫu câu: ${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}${p.category ? ' · ' + esc(p.category) : ''}`,
+      body: `<p class="small muted">Thay phần <span class="ph">[trong ngoặc]</span> bằng ý của bạn. Đừng chép nguyên câu, hãy biến tấu cho hợp với bài.</p>${templatesHTML(templates)}`,
+      wide: true,
+    });
+  });
+
+  // ----- Gợi ý
   const showHint = (lv) => {
     const h = hintDefs.find((x) => x[0] === lv);
     const area = document.getElementById('hint-area');
     if (!h || !area || area.querySelector(`[data-shown="${lv}"]`)) return;
     const el = document.createElement('div');
     el.dataset.shown = lv;
-    el.innerHTML = `<strong class="small">Gợi ý ${lv}: ${h[1]}</strong><div class="hint-box">${esc(h[2])}</div>`;
-    area.appendChild(el);
+    el.className = `hint-card hint-${h[3]}`;
+    el.innerHTML = `<div class="hint-title">Gợi ý ${lv}: ${h[1]}</div>` +
+      (h[3] === 'v' ? vocabChipsHTML(h[2]) : `<div class="hint-body">${esc(h[2])}</div>`);
+    const after = [...area.children].find((c) => Number(c.dataset.shown) > lv);
+    area.insertBefore(el, after || null);
     const btn = document.querySelector(`[data-hint="${lv}"]`);
     if (btn) btn.disabled = true;
   };
@@ -619,41 +666,80 @@ async function viewWrite(ctx) {
     saveDraft(key, d);
   }));
 
+  // ----- Bài đọc (mở tab mới, không tính là rời trang)
+  let readingClickAt = 0;
+  document.querySelectorAll('[data-reading]').forEach((a) => a.addEventListener('click', () => {
+    readingClickAt = Date.now();
+    d.readingOpens++;
+    saveDraft(key, d);
+  }));
+
+  // ----- Đồng hồ & hiển thị
   const updateUI = () => {
     const words = countWords(ta.value);
     $wc.textContent = `${words} / ${p.min_words} từ`;
     $wc.className = 'wordcount ' + (words >= p.min_words ? 'ok' : 'low');
     const remain = limit - d.elapsed;
-    if (remain >= 0) {
+    if (!started) {
+      $timerLabel.textContent = resuming ? 'Còn lại' : 'Thời gian';
+      $timer.textContent = fmtDuration(Math.max(0, remain));
+      $timer.className = 'timer';
+      $timerTotal.textContent = '';
+    } else if (remain >= 0) {
+      $timerLabel.textContent = 'Còn lại';
       $timer.textContent = fmtDuration(remain);
       $timer.className = 'timer' + (remain <= 300 ? ' warn' : '');
+      $timerTotal.textContent = '';
     } else {
+      $timerLabel.textContent = 'Hết giờ · thêm';
       $timer.textContent = '+' + fmtDuration(-remain);
       $timer.className = 'timer over';
+      $timerTotal.textContent = `Tổng: ${fmtDuration(d.elapsed)}`;
     }
     $mon.textContent = `🔒 Ghi nhận: dán ${d.paste} · rời trang ${d.tabs}`;
   };
 
-  let last = Date.now();
-  let lastProg = d.progress.length ? d.progress[d.progress.length - 1][0] : -999;
-  let tick = 0;
-  const iv = setInterval(() => {
-    const now = Date.now();
-    d.elapsed += (now - last) / 1000;
-    last = now;
-    if (!warned5 && d.elapsed >= limit - 300) { warned5 = true; toast('⏰ Còn 5 phút!', 'warn', 5000); }
-    if (!warned0 && d.elapsed >= limit) { warned0 = true; toast('⏰ Đã hết giờ! Bạn có thể viết tiếp nhưng thời gian quá giờ sẽ được ghi lại.', 'error', 7000); }
-    if (d.elapsed - lastProg >= 30) {
-      lastProg = Math.round(d.elapsed);
-      d.progress.push([lastProg, countWords(ta.value)]);
-      if (d.progress.length > 400) d.progress.shift();
+  let iv = null;
+  const startTimer = () => {
+    started = true;
+    if (!d.startedAt) d.startedAt = new Date().toISOString();
+    if (d.leftAt) {
+      const sec = Math.round((Date.now() - d.leftAt) / 1000);
+      d.tabs++; d.away += sec; d.leftAt = null;
     }
+    saveDraft(key, d);
+    document.getElementById('start-overlay').remove();
+    ta.disabled = false;
+    document.getElementById('submit').disabled = false;
+    let last = Date.now();
+    let lastProg = d.progress.length ? d.progress[d.progress.length - 1][0] : -999;
+    let tick = 0;
+    iv = setInterval(() => {
+      const now = Date.now();
+      d.elapsed += (now - last) / 1000;
+      last = now;
+      if (!warned5 && d.elapsed >= limit - 300) { warned5 = true; toast('⏰ Còn 5 phút!', 'warn', 5000); }
+      if (!warned0 && d.elapsed >= limit) {
+        warned0 = true;
+        toast('⏰ Đã hết giờ! Bạn vẫn viết tiếp được, thời gian thêm sẽ được ghi lại.', 'error', 8000);
+      }
+      if (d.elapsed - lastProg >= 30) {
+        lastProg = Math.round(d.elapsed);
+        d.progress.push([lastProg, countWords(ta.value)]);
+        if (d.progress.length > 400) d.progress.shift();
+      }
+      updateUI();
+      if (++tick % 3 === 0) { d.content = ta.value; saveDraft(key, d); }
+    }, 1000);
     updateUI();
-    if (++tick % 3 === 0) { d.content = ta.value; saveDraft(key, d); }
-  }, 1000);
-  onCleanup(() => clearInterval(iv));
+    ta.focus();
+  };
+  onCleanup(() => { if (iv) clearInterval(iv); });
+  const startBtn = document.getElementById('start-btn');
+  document.getElementById('pledge').addEventListener('change', (e) => { startBtn.disabled = !e.target.checked; });
+  startBtn.addEventListener('click', startTimer);
 
-  // Chặn dán / kéo thả (trừ khi giáo viên đang cho phép)
+  // ----- Chặn dán / kéo thả (trừ khi giáo viên đang cho phép)
   let pasteShown = null;
   const renderPasteBanner = () => {
     const on = pasteAllowed();
@@ -700,17 +786,33 @@ async function viewWrite(ctx) {
     updateUI();
   });
 
-  // Theo dõi rời trang
+  // ----- Theo dõi rời trang (chỉ tính sau khi đã bắt đầu viết)
   let hiddenAt = null;
+  let hiddenForReading = false;
   const onVis = () => {
-    if (document.hidden) { hiddenAt = Date.now(); d.content = ta.value; saveDraft(key, d); return; }
+    if (!started || submitted) return;
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      hiddenForReading = Date.now() - readingClickAt < 5000;
+      readingClickAt = 0; // mỗi lần bấm link chỉ miễn cho 1 lần rời trang
+      d.content = ta.value; saveDraft(key, d);
+      return;
+    }
     if (!hiddenAt) return;
     const sec = Math.round((Date.now() - hiddenAt) / 1000);
     hiddenAt = null;
+    if (hiddenForReading) {
+      hiddenForReading = false;
+      d.readingSec += sec;
+      saveDraft(key, d);
+      toast('👋 Chào mừng quay lại! Nhớ dùng từ vựng vừa đọc vào bài nhé.', 'ok', 4000);
+      ta.focus();
+      return;
+    }
     d.tabs++; d.away += sec;
     saveDraft(key, d);
     updateUI();
-    if (sec >= 2 && !submitted) {
+    if (sec >= 2) {
       modal({
         title: '👀 Bạn vừa rời khỏi trang bài viết',
         body: `<p>Bạn đã rời trang khoảng <strong>${fmtDuration(sec)}</strong>. Việc này đã được ghi lại cho giáo viên.</p>
@@ -721,7 +823,7 @@ async function viewWrite(ctx) {
   };
   document.addEventListener('visibilitychange', onVis);
   const onUnload = (e) => {
-    if (submitted) return;
+    if (submitted || !started) return;
     d.content = ta.value; d.leftAt = Date.now(); saveDraft(key, d);
     if (ta.value.trim()) { e.preventDefault(); e.returnValue = ''; }
   };
@@ -729,22 +831,23 @@ async function viewWrite(ctx) {
   onCleanup(() => {
     document.removeEventListener('visibilitychange', onVis);
     window.removeEventListener('beforeunload', onUnload);
-    if (!submitted) { d.content = ta.value; d.leftAt = Date.now(); saveDraft(key, d); }
+    if (!submitted && started) { d.content = ta.value; d.leftAt = Date.now(); saveDraft(key, d); }
   });
 
-  // Nộp bài
+  // ----- Nộp bài
   document.getElementById('submit').addEventListener('click', async () => {
     const content = ta.value.replace(/\r\n?/g, '\n').trim();
     const words = countWords(content);
     if (words < 20) { toast('Bài viết quá ngắn để nộp.', 'error'); return; }
+    const over = d.elapsed > limit;
     const yes = await confirmBox('Nộp bài?', `
       <p>Số từ: <strong>${words}</strong>${words < p.min_words ? ` <span class="badge warn">dưới ${p.min_words} từ</span>` : ''}</p>
-      <p>Thời gian: <strong>${fmtDuration(d.elapsed)}</strong>${d.elapsed > limit ? ' <span class="badge warn">quá giờ</span>' : ''}</p>
+      <p>Tổng thời gian: <strong>${fmtDuration(d.elapsed)}</strong>${over ? ` <span class="badge warn">thêm ${fmtDuration(d.elapsed - limit)}</span>` : ''}</p>
       <p class="muted small">Sau khi nộp bạn sẽ không sửa được bài này nữa.</p>`, 'Nộp bài', 'orange');
     if (!yes || !ctx.alive()) return;
     const btn = document.getElementById('submit');
     btn.disabled = true;
-    const { data, error: err } = await sb.from('submissions').insert({
+    const row = {
       prompt_id: promptId,
       revision_of: rev,
       content,
@@ -756,7 +859,15 @@ async function viewWrite(ctx) {
       tab_away_sec: d.away,
       hints_used: d.hints.length ? Math.max(...d.hints) : 0,
       progress: [...d.progress, [Math.round(d.elapsed), words]],
-    }).select('id').single();
+      reading_opens: d.readingOpens || 0,
+      reading_sec: d.readingSec || 0,
+    };
+    let { data, error: err } = await sb.from('submissions').insert(row).select('id').single();
+    if (err && /reading_(opens|sec)/.test(err.message)) {
+      // CSDL chưa cập nhật cột mới → nộp không kèm thông tin bài đọc
+      delete row.reading_opens; delete row.reading_sec;
+      ({ data, error: err } = await sb.from('submissions').insert(row).select('id').single());
+    }
     if (err) {
       btn.disabled = false;
       toast('Không nộp được bài: ' + err.message, 'error', 6000);
@@ -769,7 +880,6 @@ async function viewWrite(ctx) {
   });
 
   updateUI();
-  ta.focus();
 }
 
 // =====================================================================
@@ -1123,6 +1233,7 @@ async function viewGrade(ctx) {
               <div><span>Lần dán bị chặn / chèn hàng loạt</span><strong>${s.paste_attempts}</strong></div>
               <div><span>Số lần rời trang</span><strong>${s.tab_switches} (${fmtDuration(s.tab_away_sec)})</strong></div>
               <div><span>Gợi ý đã dùng</span><strong>${s.hints_used ? 'đến cấp ' + s.hints_used : 'không'}</strong></div>
+              <div><span>Mở bài đọc (không tính rời trang)</span><strong>${s.reading_opens ? `${s.reading_opens} lần · ${fmtDuration(s.reading_sec)}` : 'không'}</strong></div>
             </div>
             <div>
               <div class="small muted">Số từ theo thời gian (phút)</div>
@@ -1323,31 +1434,43 @@ async function viewGrade(ctx) {
 //  GIÁO VIÊN: QUẢN LÝ ĐỀ
 // =====================================================================
 async function viewPrompts(ctx) {
-  const { data, error } = await sb.from('prompts').select('id, task_type, category, title, is_active, time_limit_min, min_words, created_at')
-    .order('created_at', { ascending: false });
+  const [{ data, error }, classes, openRows] = await Promise.all([
+    sb.from('prompts').select('id, task_type, category, title, is_active, time_limit_min, min_words, created_at').order('created_at', { ascending: false }),
+    fetchAll(() => sb.from('classes').select('id, code').order('code')).catch(() => []),
+    fetchAll(() => sb.from('class_prompts').select('class_id, prompt_id')).catch(() => []),
+  ]);
   if (!ctx.alive()) return;
   if (error) throw error;
+  const codeOf = Object.fromEntries(classes.map((c) => [c.id, c.code]));
+  const openFor = (pid) => openRows.filter((r) => r.prompt_id === pid).map((r) => codeOf[r.class_id]).filter(Boolean).sort();
   $app.innerHTML = `
-    <div class="page-head"><div><h1>Đề bài</h1><p class="muted">${data.length} đề. Đề bị ẩn sẽ không hiện cho học sinh.</p></div>
+    <div class="page-head"><div><h1>Đề bài</h1><p class="muted">${data.length} đề. Mở đề cho từng lớp ở trang <a href="#/t/students?tab=prompts">Lớp học → Đề bài</a>, hoặc ngay trong trang sửa đề.</p></div>
       <a class="btn" href="#/t/prompt/new">+ Thêm đề mới</a></div>
     <div class="card">${data.length ? `
-      <table class="list"><thead><tr><th>Đề</th><th>Loại</th><th>Thời gian</th><th>Trạng thái</th><th></th></tr></thead>
+      <table class="list"><thead><tr><th>Đề</th><th>Loại</th><th>Thời gian</th><th>Đang mở cho lớp</th><th></th></tr></thead>
       <tbody>${data.map((p) => `<tr>
-        <td><strong>${esc(p.title)}</strong></td>
+        <td><strong>${esc(p.title)}</strong>${p.is_active ? '' : ' <span class="badge">Đã ẩn</span>'}</td>
         <td><span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span> ${esc(p.category)}</td>
-        <td>${p.time_limit_min} phút · ${p.min_words} từ</td>
-        <td>${p.is_active ? '<span class="badge graded">Đang hiện</span>' : '<span class="badge">Đã ẩn</span>'}</td>
-        <td><a class="btn ghost small" href="#/t/prompt/${p.id}">Sửa</a></td></tr>`).join('')}</tbody></table>`
+        <td class="small">${p.time_limit_min} phút · ${p.min_words} từ</td>
+        <td>${openFor(p.id).map((c) => `<span class="badge graded">${esc(c)}</span>`).join(' ') || '<span class="small muted">chưa mở</span>'}</td>
+        <td style="white-space:nowrap"><button class="btn ghost small" data-preview="${p.id}">Xem trước</button> <a class="btn ghost small" href="#/t/prompt/${p.id}">Sửa</a></td></tr>`).join('')}</tbody></table>`
     : '<div class="empty">Chưa có đề nào.</div>'}</div>`;
+  $app.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => previewPrompt(Number(b.dataset.preview))));
 }
 
 async function viewPromptEdit(ctx) {
   const isNew = ctx.params[0] === 'new';
   let p = {
     task_type: 'task2', category: '', title: '', prompt: '', image_url: '', time_limit_min: 40, min_words: 250,
-    hint_questions: '', hint_outline: '', hint_vocab: '', is_active: true,
+    hint_questions: '', hint_outline: '', hint_vocab: '', is_active: true, reading_links: [],
   };
   let model = '';
+  const [classes, openRows] = await Promise.all([
+    fetchAll(() => sb.from('classes').select('id, code, level').order('code')).catch(() => []),
+    isNew ? Promise.resolve([]) : fetchAll(() => sb.from('class_prompts').select('class_id, prompt_id').eq('prompt_id', Number(ctx.params[0]))).catch(() => []),
+  ]);
+  if (!ctx.alive()) return;
+  const openSet = new Set(openRows.map((r) => r.class_id));
   if (!isNew) {
     const id = Number(ctx.params[0]);
     const [{ data, error }, { data: a }] = await Promise.all([
@@ -1374,8 +1497,8 @@ async function viewPromptEdit(ctx) {
           <option value="task2" ${p.task_type === 'task2' ? 'selected' : ''}>Task 2</option></select></div>
         <div class="field"><label>Dạng bài</label><input type="text" name="category" list="cats" value="${esc(p.category)}">
           <datalist id="cats"></datalist></div>
-        <div class="field"><label>Hiện cho học sinh</label><select name="is_active">
-          <option value="1" ${p.is_active ? 'selected' : ''}>Có</option><option value="0" ${!p.is_active ? 'selected' : ''}>Không (ẩn)</option></select></div>
+        <div class="field"><label>Trạng thái</label><select name="is_active">
+          <option value="1" ${p.is_active ? 'selected' : ''}>Đang dùng</option><option value="0" ${!p.is_active ? 'selected' : ''}>Ẩn khỏi mọi lớp</option></select></div>
       </div>
       <div class="field"><label>Tiêu đề ngắn</label><input type="text" name="title" required value="${esc(p.title)}" placeholder="vd: Working from home"></div>
       <div class="field"><label>Đề bài (đầy đủ)</label><textarea name="prompt" rows="6" required>${esc(p.prompt)}</textarea></div>
@@ -1387,6 +1510,15 @@ async function viewPromptEdit(ctx) {
         <div class="row"><input type="text" name="image_url" value="${esc(p.image_url || '')}" placeholder="Link ảnh, hoặc tải ảnh lên →" style="flex:1">
         <input type="file" id="img-file" accept="image/*" hidden><button type="button" class="btn ghost" id="img-btn">Tải ảnh lên</button></div>
         <img id="img-prev" class="prompt-img" style="max-height:260px" ${p.image_url ? `src="${esc(p.image_url)}"` : 'hidden'}></div>
+
+      <h3 style="margin-top:20px">Mở cho lớp</h3>
+      ${classes.length ? `<div class="class-checks">${classes.map((c) => `<label class="class-check"><input type="checkbox" name="open_class" value="${c.id}" ${openSet.has(c.id) ? 'checked' : ''}> <strong>${esc(c.code)}</strong> <span class="muted">${esc(c.level)}</span></label>`).join('')}</div>`
+        : '<p class="small muted">Chưa có lớp nào. Tạo lớp ở trang <a href="#/t/students">Lớp học</a>.</p>'}
+
+      <h3 style="margin-top:20px">📖 Bài đọc liên quan</h3>
+      <p class="small muted" style="margin-top:-4px">Link sang bài đọc (vd: ở reading lab của bạn) để học sinh đọc, lấy ý và từ vựng trước khi viết.</p>
+      <div id="reading-rows" class="stack"></div>
+      <button type="button" class="btn ghost small" id="add-reading" style="margin-top:8px">+ Thêm bài đọc</button>
       <h3 style="margin-top:20px">Gợi ý cho học sinh (để trống nếu không dùng)</h3>
       <div class="field"><label>Gợi ý 1 – Câu hỏi gợi mở</label><textarea name="hint_questions" rows="3">${esc(p.hint_questions)}</textarea></div>
       <div class="field"><label>Gợi ý 2 – Dàn ý</label><textarea name="hint_outline" rows="4">${esc(p.hint_outline)}</textarea></div>
@@ -1403,6 +1535,18 @@ async function viewPromptEdit(ctx) {
     document.getElementById('cats').innerHTML = cats[form.task_type.value].map((c) => `<option value="${c}">`).join('');
   };
   setCats();
+  const readingRows = document.getElementById('reading-rows');
+  const addReadingRow = (r = { title: '', url: '' }) => {
+    const div = document.createElement('div');
+    div.className = 'reading-row';
+    div.innerHTML = `<input type="text" class="r-title" placeholder="Tên bài đọc, vd: Remote work – pros & cons" value="${esc(r.title || '')}">
+      <input type="text" class="r-url" placeholder="https://…" value="${esc(r.url || '')}">
+      <button type="button" class="btn ghost small" title="Xoá">✕</button>`;
+    div.querySelector('button').addEventListener('click', () => div.remove());
+    readingRows.appendChild(div);
+  };
+  (Array.isArray(p.reading_links) ? p.reading_links : []).forEach(addReadingRow);
+  document.getElementById('add-reading').addEventListener('click', () => addReadingRow());
   form.task_type.addEventListener('change', () => {
     setCats();
     if (form.task_type.value === 'task1') { form.time_limit_min.value = 20; form.min_words.value = 150; } else { form.time_limit_min.value = 40; form.min_words.value = 250; }
@@ -1435,18 +1579,31 @@ async function viewPromptEdit(ctx) {
       time_limit_min: Number(f.get('time_limit_min')) || 40, min_words: Number(f.get('min_words')) || 0,
       hint_questions: f.get('hint_questions'), hint_outline: f.get('hint_outline'), hint_vocab: f.get('hint_vocab'),
       is_active: f.get('is_active') === '1',
+      reading_links: [...readingRows.querySelectorAll('.reading-row')].map((r) => ({
+        title: r.querySelector('.r-title').value.trim(),
+        url: r.querySelector('.r-url').value.trim(),
+      })).filter((r) => r.url).map((r) => ({ ...r, url: /^https?:\/\//i.test(r.url) ? r.url : 'https://' + r.url })),
     };
     let pid = p.id;
     if (isNew) {
       const { data, error } = await sb.from('prompts').insert(row).select('id').single();
-      if (error) { toast('Lỗi: ' + error.message, 'error'); return; }
+      if (error) { toast(dbHint(error), 'error', 9000); return; }
       pid = data.id;
     } else {
       const { error } = await sb.from('prompts').update(row).eq('id', pid);
-      if (error) { toast('Lỗi: ' + error.message, 'error'); return; }
+      if (error) { toast(dbHint(error), 'error', 9000); return; }
     }
     const { error: e2 } = await sb.from('prompt_answers').upsert({ prompt_id: pid, model_answer: f.get('model_answer') });
     if (e2) { toast('Lưu bài mẫu lỗi: ' + e2.message, 'error'); return; }
+    // Đồng bộ "Mở cho lớp"
+    const want = new Set(f.getAll('open_class').map(Number));
+    const toAdd = [...want].filter((c) => !openSet.has(c));
+    const toDel = [...openSet].filter((c) => !want.has(c));
+    for (const c of toAdd) {
+      const { error: e3 } = await sb.from('class_prompts').insert({ class_id: c, prompt_id: pid });
+      if (e3 && !/duplicate/i.test(e3.message)) { toast('Lỗi mở đề cho lớp: ' + e3.message, 'error', 7000); return; }
+    }
+    for (const c of toDel) await sb.from('class_prompts').delete().eq('class_id', c).eq('prompt_id', pid);
     toast('Đã lưu đề', 'ok');
     location.hash = '#/t/prompts';
   });
@@ -1531,13 +1688,112 @@ function downloadCSV(filename, rows) {
 // Tài khoản vừa tạo trong lần mở trang này (để giáo viên copy gửi học sinh)
 const recentCreated = [];
 
+function classPromptsCardHTML(cls, prompts, openRows, subs, students) {
+  const open = new Set(openRows.filter((r) => r.class_id === cls.id).map((r) => r.prompt_id));
+  const active = prompts.filter((p) => p.is_active);
+  const ids = new Set(students.map((s) => s.id));
+  const doneCount = (pid) => new Set(subs.filter((s) => s.prompt_id === pid && ids.has(s.student_id)).map((s) => s.student_id)).size;
+  const section = (task, label) => {
+    const items = active.filter((p) => p.task_type === task);
+    if (!items.length) return '';
+    return `<div class="topic-group">
+      <div class="topic-group-head"><span class="badge ${task}">${label}</span>
+        <span class="muted small" data-count="${task}">${items.filter((p) => open.has(p.id)).length} / ${items.length} đang mở</span></div>
+      ${items.map((p) => `
+        <div class="topic-row">
+          <div class="topic-main">
+            <strong>${esc(p.title)}</strong>
+            ${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}
+            <button class="btn ghost small" data-preview="${p.id}" type="button">Xem trước</button>
+            ${doneCount(p.id) ? `<span class="small muted">${doneCount(p.id)}/${students.length} em đã làm</span>` : ''}
+          </div>
+          <label class="switch" title="Mở / đóng đề cho lớp ${esc(cls.code)}">
+            <input type="checkbox" data-open="${p.id}" data-task="${task}" ${open.has(p.id) ? 'checked' : ''}><span class="slider"></span>
+          </label>
+        </div>`).join('')}
+    </div>`;
+  };
+  const hidden = prompts.filter((p) => !p.is_active).length;
+  return `
+    <div class="card">
+      <div class="row between" style="align-items:flex-end">
+        <h2 class="serif-title" style="margin:0">${esc(cls.code)} · Đề bài</h2>
+        <span class="muted"><strong id="open-total">${active.filter((p) => open.has(p.id)).length}</strong> / ${active.length} đề đang mở</span>
+      </div>
+      <p class="muted small" style="margin-top:6px">Bật công tắc để đề hiện cho học sinh lớp ${esc(cls.code)}. Tắt đi thì đề ẩn với lớp, nhưng bài các em đã làm vẫn giữ nguyên.</p>
+      ${active.length ? section('task2', 'Task 2') + section('task1', 'Task 1') : '<div class="empty">Chưa có đề nào. Vào menu <a href="#/t/prompts">Đề bài</a> để thêm đề.</div>'}
+      ${hidden ? `<p class="small muted" style="margin-top:12px">${hidden} đề đang bị ẩn ở trang <a href="#/t/prompts">Đề bài</a> nên không hiện ở đây.</p>` : ''}
+    </div>`;
+}
+
+function bindClassPrompts(cls, prompts, openRows) {
+  const refreshCounts = () => {
+    const boxes = [...$app.querySelectorAll('[data-open]')];
+    document.getElementById('open-total').textContent = boxes.filter((b) => b.checked).length;
+    const tc = document.getElementById('open-tab-count');
+    if (tc) tc.textContent = boxes.filter((b) => b.checked).length;
+    ['task1', 'task2'].forEach((t) => {
+      const el = $app.querySelector(`[data-count="${t}"]`);
+      const bs = boxes.filter((b) => b.dataset.task === t);
+      if (el) el.textContent = `${bs.filter((b) => b.checked).length} / ${bs.length} đang mở`;
+    });
+  };
+  $app.querySelectorAll('[data-open]').forEach((box) => box.addEventListener('change', async () => {
+    const pid = Number(box.dataset.open);
+    box.disabled = true;
+    const { error } = box.checked
+      ? await sb.from('class_prompts').insert({ class_id: cls.id, prompt_id: pid })
+      : await sb.from('class_prompts').delete().eq('class_id', cls.id).eq('prompt_id', pid);
+    box.disabled = false;
+    if (error && !/duplicate/i.test(error.message)) {
+      box.checked = !box.checked;
+      toast('Không lưu được: ' + error.message, 'error', 7000);
+      return;
+    }
+    const title = prompts.find((p) => p.id === pid)?.title || '';
+    toast(box.checked ? `Đã mở "${title}" cho lớp ${cls.code}` : `Đã đóng "${title}" với lớp ${cls.code}`, 'ok', 2500);
+    refreshCounts();
+  }));
+  $app.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => previewPrompt(Number(b.dataset.preview))));
+}
+
+async function previewPrompt(id) {
+  const [{ data: p }, { data: a }] = await Promise.all([
+    sb.from('prompts').select('*').eq('id', id).maybeSingle(),
+    sb.from('prompt_answers').select('model_answer').eq('prompt_id', id).maybeSingle(),
+  ]);
+  if (!p) { toast('Không tìm thấy đề', 'error'); return; }
+  const hint = (label, cls2, text, vocab) => ((text || '').trim()
+    ? `<div class="hint-card hint-${cls2}"><div class="hint-title">${label}</div>${vocab ? vocabChipsHTML(text) : `<div class="hint-body">${esc(text)}</div>`}</div>` : '');
+  modal({
+    title: esc(p.title),
+    wide: true,
+    body: `
+      <div class="row" style="gap:6px;margin-bottom:8px"><span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>
+        ${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}<span class="small muted">${p.time_limit_min} phút · ${p.min_words} từ</span></div>
+      <div class="prompt-text">${esc(p.prompt)}</div>
+      ${p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="">` : ''}
+      ${readingLinksHTML(p.reading_links)}
+      <div class="stack" style="margin-top:14px">
+        ${hint('Gợi ý 1: Câu hỏi gợi mở', 'q', p.hint_questions)}
+        ${hint('Gợi ý 2: Dàn ý', 'o', p.hint_outline)}
+        ${hint('Gợi ý 3: Từ vựng', 'v', p.hint_vocab, true)}
+      </div>
+      ${a?.model_answer ? `<details style="margin-top:14px"><summary><strong>📘 Bài mẫu</strong></summary><div class="model-answer" style="margin-top:8px">${esc(a.model_answer)}</div></details>` : ''}
+      <p style="margin-top:14px"><a href="#/t/prompt/${p.id}">✏️ Sửa đề này</a></p>`,
+  });
+}
+
 async function viewStudents(ctx) {
-  const [classes, profiles, subs] = await Promise.all([
+  const [classes, profiles, subs, allPrompts, openRows] = await Promise.all([
     fetchAll(() => sb.from('classes').select('id, code, level').order('code')),
     fetchAll(() => sb.from('profiles').select('id, full_name, username, class_id, created_at').eq('role', 'student').order('full_name')),
-    fetchAll(() => sb.from('submissions').select('student_id, status, band_overall, submitted_at').order('submitted_at')),
+    fetchAll(() => sb.from('submissions').select('student_id, prompt_id, status, band_overall, submitted_at').order('submitted_at')),
+    fetchAll(() => sb.from('prompts').select('id, task_type, category, title, is_active, created_at').order('created_at', { ascending: false })),
+    fetchAll(() => sb.from('class_prompts').select('class_id, prompt_id')).catch(() => []),
   ]);
   if (!ctx.alive()) return;
+  const tab = ctx.query.get('tab') === 'prompts' ? 'prompts' : 'students';
   const by = {};
   subs.forEach((s) => { (by[s.student_id] ||= []).push(s); });
   const unassigned = profiles.filter((p) => !p.class_id || !classes.some((c) => c.id === p.class_id));
@@ -1551,11 +1807,11 @@ async function viewStudents(ctx) {
   const siteUrl = location.href.split('#')[0];
 
   $app.innerHTML = `
-    <div class="page-head"><div><h1>Học sinh</h1><p class="muted">${profiles.length} học sinh · ${classes.length} lớp</p></div>
+    <div class="page-head"><div><h1>Lớp học</h1><p class="muted">${profiles.length} học sinh · ${classes.length} lớp</p></div>
       <button class="btn ghost" id="export-csv">⬇ Xuất danh sách (CSV)</button></div>
 
     <div class="tabs class-tabs">
-      ${classes.map((c) => `<a class="class-tab ${String(c.id) === sel ? 'active' : ''}" href="#/t/students?class=${c.id}">
+      ${classes.map((c) => `<a class="class-tab ${String(c.id) === sel ? 'active' : ''}" href="#/t/students?class=${c.id}${tab === 'prompts' ? '&tab=prompts' : ''}">
         <strong>${esc(c.code)}</strong> <span>${esc(c.level)}</span></a>`).join('')}
       ${unassigned.length ? `<a class="class-tab ${sel === 'none' ? 'active' : ''}" href="#/t/students?class=none"><strong>Chưa xếp lớp</strong> <span>${unassigned.length}</span></a>` : ''}
       <button class="class-tab add" id="new-class">+ Lớp mới</button>
@@ -1563,7 +1819,13 @@ async function viewStudents(ctx) {
 
     ${!classes.length ? '<div class="info-box" style="margin-bottom:16px">Bắt đầu bằng cách bấm <strong>+ Lớp mới</strong> để tạo lớp đầu tiên (vd: mã lớp <code>Oe09</code>, trình độ <code>B1</code>).</div>' : ''}
 
-    ${cls || unassigned.length ? `
+    ${cls ? `<div class="tabs sub-tabs">
+      <a class="sub-tab ${tab === 'students' ? 'active' : ''}" href="#/t/students?class=${cls.id}">👥 Học sinh <span>${list.length}</span></a>
+      <a class="sub-tab ${tab === 'prompts' ? 'active' : ''}" href="#/t/students?class=${cls.id}&tab=prompts">📝 Đề bài <span id="open-tab-count">${openRows.filter((r) => r.class_id === cls.id && allPrompts.some((p) => p.id === r.prompt_id && p.is_active)).length}</span></a>
+      <a class="sub-tab" href="#/t/stats?class=${cls.id}">📊 Thống kê lỗi</a>
+    </div>` : ''}
+
+    ${cls && tab === 'prompts' ? classPromptsCardHTML(cls, allPrompts, openRows, subs, list) : cls || unassigned.length ? `
     <div class="card">
       <div class="row between" style="align-items:flex-end">
         <h2 class="serif-title" style="margin:0">${cls ? `${esc(cls.code)} · Học sinh` : 'Chưa xếp lớp'}</h2>
@@ -1619,6 +1881,9 @@ async function viewStudents(ctx) {
         <div class="small muted">Danh sách này sẽ mất khi bạn tải lại trang. Mật khẩu không xem lại được, chỉ đổi mật khẩu mới được.</div>
       </div>` : ''}
     </div>` : ''}`;
+
+  // ----- Mở/đóng đề cho lớp
+  if (cls && tab === 'prompts') bindClassPrompts(cls, allPrompts, openRows);
 
   // ----- Lớp học
   document.getElementById('new-class').addEventListener('click', async () => {
@@ -1842,6 +2107,122 @@ async function viewClassStats(ctx) {
   const ids = student ? null : cls ? profiles.filter((p) => p.class_id === cls.id).map((p) => p.id) : null;
   if (ids && !ids.length) { document.getElementById('stats').innerHTML = '<div class="card empty">Lớp này chưa có học sinh.</div>'; return; }
   await renderStats(document.getElementById('stats'), { studentId: studentId || null, studentIds: ids, ctx });
+}
+
+// =====================================================================
+//  MẪU CÂU (học sinh xem; giáo viên soạn)
+// =====================================================================
+const PROMPT_CATS = {
+  task1: ['Line graph', 'Bar chart', 'Pie chart', 'Table', 'Mixed charts', 'Map', 'Process'],
+  task2: ['Opinion', 'Discussion', 'Advantages & Disadvantages', 'Problem & Solution', 'Two-part question'],
+};
+
+async function viewTemplates(ctx) {
+  const isT = state.profile.role === 'teacher';
+  const task = ctx.query.get('task') === 'task1' ? 'task1' : 'task2';
+  const cat = ctx.query.get('cat') || '';
+  const { data, error } = await sb.from('sentence_templates').select('*').order('sort_order').order('id');
+  if (!ctx.alive()) return;
+  if (error) { renderError(dbHint(error)); return; }
+  const all = (data || []).filter((t) => t.task_type === task);
+  const cats = [...new Set([...PROMPT_CATS[task], ...all.map((t) => t.category).filter(Boolean)])]
+    .filter((c) => all.some((t) => t.category === c) || isT);
+  const shown = all.filter((t) => !cat || !t.category || t.category === cat);
+  const general = shown.filter((t) => !t.category);
+  const specific = shown.filter((t) => t.category);
+  const link = (q) => '#/templates?' + new URLSearchParams(q).toString();
+
+  const sectionHTML = (t) => `
+    <div class="tpl-section">
+      <div class="row between">
+        <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}</div>
+        ${isT ? `<div class="row" style="gap:4px"><button class="btn ghost small" data-edit="${t.id}">Sửa</button>
+          <button class="btn ghost small" data-del="${t.id}" style="color:var(--danger);border-color:var(--danger)">Xoá</button></div>` : ''}
+      </div>
+      <ul class="tpl-lines">${templateLinesHTML(t.content)}</ul>
+    </div>`;
+
+  $app.innerHTML = `
+    <div class="page-head"><div><h1>📐 Mẫu câu</h1>
+      <p class="muted">Các mẫu câu hay dùng cho từng phần của bài viết. Thay phần <span class="ph">[trong ngoặc]</span> bằng ý của bạn.</p></div>
+      ${isT ? '<button class="btn" id="tpl-new">+ Thêm mục mẫu câu</button>' : ''}</div>
+    <div class="tabs">
+      <a class="btn small ${task === 'task2' ? '' : 'ghost'}" href="${link({ task: 'task2' })}">Task 2</a>
+      <a class="btn small ${task === 'task1' ? '' : 'ghost'}" href="${link({ task: 'task1' })}">Task 1</a>
+    </div>
+    <div class="tabs">
+      <button class="${!cat ? 'active' : ''}" data-cat="">Tất cả</button>
+      ${cats.map((c) => `<button class="${cat === c ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+    </div>
+    ${general.length ? `<div class="card"><h2>Dùng cho mọi dạng ${task === 'task1' ? 'Task 1' : 'Task 2'}</h2>${general.map(sectionHTML).join('')}</div>` : ''}
+    ${specific.length ? `<div class="card"><h2>${cat ? `Riêng cho dạng ${esc(cat)}` : 'Theo từng dạng bài'}</h2>${specific.map(sectionHTML).join('')}</div>` : ''}
+    ${!shown.length ? `<div class="card empty">Chưa có mẫu câu nào${isT ? '. Bấm "+ Thêm mục mẫu câu" để thêm.' : '.'}</div>` : ''}`;
+
+  $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
+    location.hash = link(b.dataset.cat ? { task, cat: b.dataset.cat } : { task });
+  }));
+  if (!isT) return;
+
+  const form = async (init) => {
+    const v = { task_type: task, category: cat, section: '', content: '', sort_order: 100, ...init };
+    const ok = await modal({
+      title: init.id ? 'Sửa mục mẫu câu' : 'Thêm mục mẫu câu',
+      wide: true,
+      body: `
+        <div class="grid cols-3">
+          <div class="field"><label>Task</label><select id="t-task">
+            <option value="task2" ${v.task_type === 'task2' ? 'selected' : ''}>Task 2</option>
+            <option value="task1" ${v.task_type === 'task1' ? 'selected' : ''}>Task 1</option></select></div>
+          <div class="field"><label>Dạng bài</label><select id="t-cat"></select></div>
+          <div class="field"><label>Thứ tự (số nhỏ hiện trước)</label><input type="number" id="t-order" value="${Number(v.sort_order) || 0}"></div>
+        </div>
+        <div class="field"><label>Tên mục</label><input type="text" id="t-section" value="${esc(v.section)}" placeholder="vd: Mở bài, Câu chủ đề, Đưa ví dụ, Kết bài…"></div>
+        <div class="field"><label>Mẫu câu (mỗi dòng một câu)</label>
+          <textarea id="t-content" rows="9" placeholder="It is often argued that [viết lại ý của đề].&#10;In recent years, [chủ đề] has become…">${esc(v.content)}</textarea>
+          <div class="hint">Đặt phần học sinh cần tự điền trong ngoặc vuông, vd: <code>[lý do]</code>. Phần đó sẽ được tô màu.</div></div>`,
+      actions: [{ label: 'Huỷ', value: false, cls: 'ghost' }, { label: 'Lưu', value: true }],
+      onMount: (root) => {
+        const taskSel = root.querySelector('#t-task');
+        const catSel = root.querySelector('#t-cat');
+        const fill = () => {
+          const list = PROMPT_CATS[taskSel.value];
+          catSel.innerHTML = `<option value="">Mọi dạng</option>` + list.map((c) => `<option ${c === v.category ? 'selected' : ''}>${esc(c)}</option>`).join('');
+        };
+        fill();
+        taskSel.addEventListener('change', fill);
+        const sync = () => {
+          v.task_type = taskSel.value; v.category = catSel.value;
+          v.sort_order = Number(root.querySelector('#t-order').value) || 0;
+          v.section = root.querySelector('#t-section').value.trim();
+          v.content = root.querySelector('#t-content').value;
+        };
+        root.addEventListener('input', sync);
+        root.addEventListener('change', sync);
+        sync();
+      },
+    });
+    if (!ok) return;
+    if (!v.section) { toast('Hãy nhập tên mục.', 'warn'); return; }
+    const row = { task_type: v.task_type, category: v.category, section: v.section, content: v.content, sort_order: v.sort_order };
+    const { error: err } = init.id
+      ? await sb.from('sentence_templates').update(row).eq('id', init.id)
+      : await sb.from('sentence_templates').insert(row);
+    if (err) { toast(dbHint(err), 'error', 8000); return; }
+    toast('Đã lưu', 'ok');
+    location.hash = link(v.category ? { task: v.task_type, cat: v.category } : { task: v.task_type });
+    route();
+  };
+  document.getElementById('tpl-new').addEventListener('click', () => form({}));
+  $app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => form(all.find((t) => t.id === Number(b.dataset.edit)))));
+  $app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    const t = all.find((x) => x.id === Number(b.dataset.del));
+    const yes = await confirmBox('Xoá mục này?', `<p>Xoá mục <strong>${esc(t.section)}</strong>?</p>`, 'Xoá', 'danger');
+    if (!yes) return;
+    const { error: err } = await sb.from('sentence_templates').delete().eq('id', t.id);
+    if (err) { toast(dbHint(err), 'error'); return; }
+    toast('Đã xoá', 'ok');
+    route();
+  }));
 }
 
 // =====================================================================
