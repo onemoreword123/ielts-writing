@@ -1,10 +1,10 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021637';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021646';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
-  chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice,
-} from './core.js?v=202612021637';
+  chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
+} from './core.js?v=202612021646';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -507,6 +507,8 @@ const KIND_LABELS = {
 };
 const STATIC_CATS = ['Pie chart', 'Bar chart', 'Table', 'Mixed charts', 'Static'];
 const isPie = (c) => !!(c && c.type === 'pie');
+const isTable = (c) => !!(c && c.type === 'table');
+const isStaticChart = (c) => isPie(c) || isTable(c);
 const DYNAMIC_CATS = ['Line graph', 'Bar chart', 'Table', 'Mixed charts', 'Dynamic'];
 const NOW_YEAR = new Date().getFullYear();
 const hasChart = (p) => !!(p && p.chart && Array.isArray(p.chart.series) && p.chart.series.length);
@@ -514,6 +516,7 @@ const fmtVal = (v, unit) => `${+Number(v).toFixed(2)}${unit === '%' ? '%' : unit
 
 function chartSVG(chart, opts = {}) {
   if (isPie(chart)) return pieSVG(chart, opts);
+  if (isTable(chart)) return tableChartHTML(chart, opts);
   const { interactive = false } = opts;
   const b = chartBounds(chart);
   const { segments, points } = analyzeChart(chart);
@@ -602,6 +605,55 @@ function pieSVG(chart, { interactive = false } = {}) {
   return `<svg class="chart pie-chart ${interactive ? 'interactive' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(chart.title || 'Biểu đồ tròn')}">${g}</svg>${legend}`;
 }
 
+// ---------- Bảng số liệu ----------
+const fmtCell = (v, chart) => Number(v).toFixed(chart.decimals || 0);
+function tableChartHTML(chart, { interactive = false } = {}) {
+  return `<div class="data-tables ${interactive ? 'interactive' : ''}">${chart.series.map((t, ti) => `
+    ${t.name ? `<div class="dt-title">${esc(t.name)}</div>` : ''}
+    <table class="dt">
+      <thead><tr><th>${esc(chart.rowLabel || 'Country')}</th>${t.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${t.rows.map((r, ri) => `<tr class="${isAverageRow(r.name) ? 'avg' : ''}"><td class="rh">${esc(r.name)}</td>${r.values.map((v, ci) =>
+        `<td class="cell" data-cell="${ti}:${ri}:${ci}" title="${esc(`${r.name} · ${t.columns[ci]}: ${fmtCell(v, chart)} ${chart.unit || ''}`)}">${fmtCell(v, chart)}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table>`).join('')}${chart.unit ? `<div class="small muted" style="text-align:right">Đơn vị: ${esc(chart.unit)}</div>` : ''}</div>`;
+}
+
+function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
+  const a = analyzeCell(chart, ti, ri, ci);
+  const t = chart.series[ti];
+  const row = t.rows[ri];
+  const col = t.columns[ci];
+  const u = chart.unit ? ' ' + esc(chart.unit) : '';
+  const f = (v) => fmtCell(v, chart);
+  const diff = (x, who = '') => { const d = +(a.value - x).toFixed(chart.decimals || 0); return d === 0 ? 'bằng nhau' : `${who}${d > 0 ? 'cao hơn' : 'thấp hơn'} ${f(Math.abs(d))}`; };
+  // Tên ngắn cho bảng khác: lấy phần chữ khác biệt (vd "part-time")
+  const shortName = (other) => {
+    const mine = new Set(t.name.toLowerCase().split(/\s+/));
+    const w = other.split(/\s+/).filter((x) => !mine.has(x.toLowerCase()));
+    const label = w.join(' ') || (other.length > 30 ? other.slice(0, 28) + '…' : other);
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  };
+  const kinds = ['single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
+  const hasNear = a.nearCols.length || a.nearRows.length;
+  const def = kind || (hasNear ? 'similar' : (a.isTop || a.isBottom) ? 'rank' : 'compare');
+  const cur = kinds.includes(def) ? def : kinds[0];
+  const badge = a.isAvg ? '<span class="trend-badge none">Mức trung bình</span>'
+    : a.isTop ? `<span class="trend-badge peak">🥇 Cao nhất cột ${esc(col)}</span>`
+      : a.isBottom ? `<span class="trend-badge trough">Thấp nhất cột ${esc(col)}</span>`
+        : `<span class="trend-badge none">Xếp ${a.rank}/${a.total} cột ${esc(col)}</span>`;
+  return `
+    <div class="panel-head">${badge} <strong>${esc(row.name)}</strong> <span class="muted">${esc(col)}: <b>${f(a.value)}${u}</b></span></div>
+    ${t.name && chart.series.length > 1 ? `<div class="small muted" style="margin:-4px 0 6px">${esc(t.name)}</div>` : ''}
+    <div class="data-chips">
+      ${a.otherCols.map((o) => `<span>${esc(o.name)}: <b>${f(o.value)}</b> (${diff(o.value, esc(col) + ' ')})</span>`).join('')}
+      ${a.avg ? `<span>${esc(a.avg.name)}: <b>${f(a.avg.value)}</b> (${diff(a.avg.value)})</span>` : ''}
+      ${a.otherTables.map((o) => `<span>${esc(shortName(o.name))} (${esc(col)}): <b>${f(o.value)}</b></span>`).join('')}
+    </div>
+    ${a.nearCols.length ? `<div class="degree-hint">≈ Bằng / gần bằng cột ${a.nearCols.map((o) => `<b>${esc(o.name)}</b> (${f(o.value)})`).join(', ')}</div>` : ''}
+    ${a.nearRows.length ? `<div class="degree-hint">≈ Gần bằng trong cột ${esc(col)}: ${a.nearRows.map((o) => `<b>${esc(o.name)}</b> (${f(o.value)})`).join(', ')}</div>` : ''}
+    ${kinds.length ? `<div class="panel-tabs">${kinds.map((k) => `<button type="button" class="${k === cur ? 'active' : ''}" data-ptab="${k}">${KIND_LABELS[k]}</button>`).join('')}</div>
+      <div class="tpl-lines">${templateLinesHTML(tplByKind[cur].content)}</div>` : '<p class="small muted">Chưa có mẫu câu cho biểu đồ tĩnh.</p>'}`;
+}
+
 const ordinalVi = (n) => (n === 1 ? 'cao nhất' : `thứ ${n}`);
 function piePanelHTML(chart, si, ci, tplByKind, kind) {
   const a = analyzeSlice(chart, si, ci);
@@ -665,9 +717,23 @@ function chartPanelHTML(chart, sel, tplByKind) {
 
 function bindChart(box, chart, tplByKind) {
   const panel = box.querySelector('.chart-panel');
-  const svg = box.querySelector('svg.interactive');
+  const svg = box.querySelector('.interactive');
   if (!svg || !panel) return;
   svg.addEventListener('click', (e) => {
+    const cell = e.target.closest('[data-cell]');
+    if (cell) {
+      const [ti, ri, ci] = cell.dataset.cell.split(':').map(Number);
+      svg.querySelectorAll('.sel').forEach((el) => el.classList.remove('sel'));
+      cell.classList.add('sel');
+      const render = (k) => {
+        panel.innerHTML = tablePanelHTML(chart, ti, ri, ci, tplByKind, k);
+        panel.querySelectorAll('[data-ptab]').forEach((b) => b.addEventListener('click', () => render(b.dataset.ptab)));
+      };
+      render();
+      panel.classList.add('active');
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
     const sl = e.target.closest('[data-slice]');
     if (sl) {
       const [si, ci] = sl.dataset.slice.split(':').map(Number);
@@ -776,7 +842,7 @@ async function viewWrite(ctx) {
   if (!ctx.alive()) return;
   let pasteUntil = pasteRes.until;
   const pasteAllowed = () => pasteUntil > Date.now();
-  const chartIsPie = hasChart(p) && isPie(p.chart);
+  const chartIsPie = hasChart(p) && isStaticChart(p.chart);
   const isDynamic = (hasChart(p) && !chartIsPie) || (!chartIsPie && DYNAMIC_CATS.includes(p.category));
   const isStatic = chartIsPie || STATIC_CATS.includes(p.category);
   const templates = (tplRes.data || []).filter((t) => !t.category || t.category === p.category
@@ -823,7 +889,9 @@ async function viewWrite(ctx) {
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">${chartIsPie
-              ? '👆 <strong>Bấm vào một miếng</strong> của biểu đồ tròn để xem số liệu, miếng đó đứng thứ mấy, so sánh với các biểu đồ khác và mẫu câu phù hợp (mô tả, xếp hạng, so sánh, tương đồng).'
+              ? (isTable(p.chart)
+                ? '👆 <strong>Bấm vào một ô số liệu</strong> trong bảng để xem ô đó cao/thấp thứ mấy, chênh lệch với cột bên cạnh, với mức trung bình, với bảng còn lại và mẫu câu phù hợp.'
+                : '👆 <strong>Bấm vào một miếng</strong> của biểu đồ tròn để xem số liệu, miếng đó đứng thứ mấy, so sánh với các biểu đồ khác và mẫu câu phù hợp (mô tả, xếp hạng, so sánh, tương đồng).')
               : '👆 <strong>Bấm vào một đoạn đường</strong> trên biểu đồ để xem mẫu câu phù hợp (tăng, giảm, ổn định) kèm số liệu. <strong>Bấm vào một điểm</strong> để xem mẫu câu đạt đỉnh, chạm đáy, điểm đầu và điểm cuối.'}</div>
           </div>
           ${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" loading="lazy" src="${esc(p.image_url)}" alt=""></details>` : ''}`
@@ -1770,6 +1838,7 @@ async function viewPromptEdit(ctx) {
       <details class="field" ${hasChart(p) ? 'open' : ''}>
         <summary><strong>📈 Biểu đồ bấm được (Line graph / Pie chart)</strong> <span class="small muted">: học sinh bấm vào biểu đồ để xem mẫu câu</span></summary>
         <p class="small muted" style="margin:8px 0"><b>Biểu đồ đường:</b> mỗi dòng một đường <code>Tên | màu | năm: giá trị, năm: giá trị, …</code> (màu có thể bỏ trống).<br>
+        <b>Bảng:</b> <code>Loại: table</code>, <code>Đơn vị: hours</code>, <code>Cột: Women, Men</code>; mỗi bảng bắt đầu bằng <code># Tên bảng</code>, rồi mỗi dòng <code>Greece | 39.9, 42.5</code>.<br>
         <b>Biểu đồ tròn:</b> thêm dòng <code>Loại: pie</code> và <code>Nhóm: 10–17 #1f3b6e, 18–34 #fbd23c, …</code>, rồi mỗi dòng một biểu đồ <code>Facebook | 14, 29, 30, 19, 8</code> (theo đúng thứ tự nhóm).<br>
         Để trống cả ô nếu không dùng. Có biểu đồ thì học sinh thấy biểu đồ này thay cho ảnh.</p>
         <textarea name="chart_text" id="chart-text" rows="6" style="font-family:monospace;font-size:.85rem" placeholder="Tiêu đề: Proportion of Population aged 65 years and over

@@ -177,6 +177,7 @@ export function niceStep(range, target = 6) {
 //   USA | #222222 | 1940: 9, 1960: 10, 1980: 15
 export function parseChartText(text) {
   const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.some((l) => /^(loại|loai|type)\s*:\s*(table|bảng|bang)/i.test(l) || /^(cột|cot|columns?)\s*:/i.test(l))) return parseTableText(lines);
   if (lines.some((l) => /^(nhóm|nhom|groups?)\s*:/i.test(l) || /^(loại|loai|type)\s*:\s*(pie|tròn|tron)/i.test(l))) return parsePieText(lines);
   const chart = { type: 'line', title: '', unit: '', series: [] };
   for (const line of lines) {
@@ -242,7 +243,69 @@ function parsePieText(lines) {
   return chart;
 }
 
+// Bảng số liệu:
+//   Loại: table
+//   Đơn vị: hours
+//   Cột: Women, Men
+//   # Tên bảng 1
+//   Greece | 39.9, 42.5
+//   # Tên bảng 2 ...
+function parseTableText(lines) {
+  const chart = { type: 'table', title: '', unit: '', decimals: 0, series: [] };
+  let columns = [];
+  let cur = null;
+  const dec = (v) => ((v.split('.')[1] || '').length);
+  for (const line of lines) {
+    if (line.startsWith('#')) {
+      cur = { name: line.replace(/^#+\s*/, ''), columns: [...columns], rows: [] };
+      chart.series.push(cur);
+      continue;
+    }
+    const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit|loại|loai|type|cột|cot|columns?)\s*:\s*(.*)$/i);
+    if (meta) {
+      const k = meta[1].toLowerCase();
+      if (/^(tiêu đề|tieu de|title)$/.test(k)) chart.title = meta[2].trim();
+      else if (/^(đơn vị|don vi|unit)$/.test(k)) chart.unit = meta[2].trim();
+      else if (/^(cột|cot|column|columns)$/.test(k)) {
+        columns = meta[2].split(',').map((x) => x.trim()).filter(Boolean);
+        if (cur && !cur.rows.length) cur.columns = [...columns];
+      }
+      continue;
+    }
+    const parts = line.split('|').map((x) => x.trim());
+    if (parts.length < 2) throw new Error(`Dòng không đúng định dạng: "${line}"`);
+    if (!cur) { cur = { name: chart.title || '', columns: [...columns], rows: [] }; chart.series.push(cur); }
+    const raw = parts[parts.length - 1].split(/;|,(?!\d{3}\b)|\s*,\s+/).map((x) => x.trim()).filter(Boolean);
+    const values = raw.map((v) => {
+      const n = Number(v.replace(/[%$]/g, '').replace(/,/g, ''));
+      if (!Number.isFinite(n)) throw new Error(`Không đọc được giá trị "${v}" của ${parts[0]}.`);
+      chart.decimals = Math.max(chart.decimals, dec(v));
+      return n;
+    });
+    cur.rows.push({ name: parts[0], values });
+  }
+  if (!chart.series.length) throw new Error('Chưa có dòng số liệu nào (vd: Greece | 39.9, 42.5).');
+  chart.series.forEach((t) => {
+    if (!t.columns.length) throw new Error('Thiếu dòng "Cột: …" (vd: Cột: Women, Men).');
+    t.rows.forEach((r) => { if (r.values.length !== t.columns.length) throw new Error(`${r.name} có ${r.values.length} giá trị nhưng bảng có ${t.columns.length} cột.`); });
+  });
+  return chart;
+}
+
 export function formatChartText(chart) {
+  if (chart && chart.type === 'table') {
+    const out = ['Loại: table'];
+    if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
+    if (chart.unit) out.push(`Đơn vị: ${chart.unit}`);
+    let cols = '';
+    chart.series.forEach((t) => {
+      const c = t.columns.join(', ');
+      if (c !== cols) { out.push(`Cột: ${c}`); cols = c; }
+      out.push(`# ${t.name}`);
+      t.rows.forEach((r) => out.push(`${r.name} | ${r.values.map((v) => Number(v).toFixed(chart.decimals || 0)).join(', ')}`));
+    });
+    return out.join('\n');
+  }
   if (chart && chart.type === 'pie') {
     const out = ['Loại: pie'];
     if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
@@ -339,4 +402,32 @@ export function analyzeSlice(chart, si, ci) {
   const ratio = (a, b) => (b ? a / b : 0);
   const ratios = others.map((o) => ({ ...o, r: ratio(v, o.value) }));
   return { value: v, rank, total, others, near, nearAcross, ratios, isTop: rank === 1, isBottom: rank === total };
+}
+
+// Phân tích 1 ô của bảng: xếp hạng trong cột (không tính dòng "average"), so với cột khác, so với bảng khác, ô gần bằng
+export const isAverageRow = (name) => /average|trung bình|mean|total|tổng/i.test(name || '');
+export function analyzeCell(chart, ti, ri, ci) {
+  const t = chart.series[ti];
+  const row = t.rows[ri];
+  const v = row.values[ci];
+  const eps = chart.decimals ? 0.5 : 1;
+  const peers = t.rows.filter((r) => !isAverageRow(r.name));
+  const isAvg = isAverageRow(row.name);
+  const sorted = peers.map((r) => r.values[ci]).sort((a, b) => b - a);
+  const rank = isAvg ? 0 : sorted.indexOf(v) + 1;
+  const avgRow = t.rows.find((r) => isAverageRow(r.name) && r !== row);
+  const otherCols = t.columns.map((name, j) => ({ name, value: row.values[j], j })).filter((o) => o.j !== ci);
+  const otherTables = chart.series.map((tt, j) => {
+    if (j === ti) return null;
+    const rr = tt.rows.find((r) => r.name === row.name);
+    const cc = tt.columns.indexOf(t.columns[ci]);
+    return rr && cc >= 0 ? { name: tt.name, value: rr.values[cc] } : null;
+  }).filter(Boolean);
+  const nearCols = otherCols.filter((o) => Math.abs(o.value - v) <= eps);
+  const nearRows = peers.filter((r) => r !== row && Math.abs(r.values[ci] - v) <= eps).map((r) => ({ name: r.name, value: r.values[ci] }));
+  return {
+    value: v, rank, total: peers.length, isAvg, isTop: rank === 1, isBottom: !isAvg && rank === peers.length,
+    avg: avgRow ? { name: avgRow.name, value: avgRow.values[ci] } : null,
+    otherCols, otherTables, nearCols, nearRows,
+  };
 }
