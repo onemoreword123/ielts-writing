@@ -320,8 +320,20 @@ export function feedbackLegendHTML() {
     <span class="small muted">· Bấm vào chữ được tô màu để xem chú thích</span></div>`;
 }
 
+const closeIn = (root) => { root.querySelectorAll('.fb-pop').forEach((p) => { p.hidden = true; }); root.querySelectorAll('.err.on').forEach((e) => e.classList.remove('on')); };
+let globalWired = false;
+function wireGlobal() {
+  if (globalWired) return;
+  globalWired = true;
+  // Chỉ gắn 1 lần cho cả trang (tránh rò bộ nhớ khi chuyển trang)
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeIn(document); });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.fb2, .fb-host')) closeIn(document); });
+}
+
 export function wireFeedback(root) {
-  const close = () => { root.querySelectorAll('.fb-pop').forEach((p) => { p.hidden = true; }); root.querySelectorAll('.err.on').forEach((e) => e.classList.remove('on')); };
+  wireGlobal();
+  root.classList.add('fb-host');
+  const close = () => closeIn(root);
   root.addEventListener('click', (e) => {
     if (e.target.closest('.fb-pop-x')) { close(); return; }
     if (e.target.closest('.fb-pop')) return;
@@ -350,8 +362,6 @@ export function wireFeedback(root) {
     const arrow = Math.max(14, Math.min(r.left - br.left - left + Math.min(r.width / 2, 40), w - 20));
     pop.style.setProperty('--ax', `${arrow}px`);
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-  document.addEventListener('click', (e) => { if (root.isConnected && !root.contains(e.target)) close(); });
 }
 
 // ----- Đoán loại lỗi cụ thể từ lời giải thích (để thống kê) -----

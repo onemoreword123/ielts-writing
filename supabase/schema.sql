@@ -182,6 +182,13 @@ create table if not exists public.submission_feedback (
   updated_at timestamptz not null default now()
 );
 
+-- Chỉ mục giúp tra cứu nhanh khi nhiều đề / nhiều bài
+create index if not exists submissions_prompt_idx on public.submissions (prompt_id);
+create index if not exists submissions_student_prompt_idx on public.submissions (student_id, prompt_id);
+create index if not exists class_prompts_prompt_idx on public.class_prompts (prompt_id);
+create index if not exists profiles_class_idx on public.profiles (class_id);
+create index if not exists templates_task_idx on public.sentence_templates (task_type, sort_order);
+
 -- ---------- 6. QUYỀN TRUY CẬP ----------------------------------------
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;

@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021703';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021711';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612021703';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS } from './feedback.js?v=202612021703';
+} from './core.js?v=202612021711';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS } from './feedback.js?v=202612021711';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -227,6 +227,23 @@ async function setSession(session) {
   return true;
 }
 
+// Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
+async function compressImage(file) {
+  if (!/^image\/(png|jpe?g|webp|bmp)$/i.test(file.type)) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1400 / bmp.width);
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/webp', 0.8));
+    return blob && blob.size < file.size ? blob : file;
+  } catch { return file; }
+}
+
 // Gợi ý khi CSDL chưa được cập nhật bản mới
 function dbHint(error) {
   const m = error?.message || String(error);
@@ -440,10 +457,15 @@ async function viewStudentHome(ctx) {
       <p class="muted">Chọn một đề để luyện viết. Đã nộp ${subs.length} bài${pending ? ` · ${pending} bài đang chờ chấm` : ''}.</p></div>
       <a class="btn ghost" href="#/stats">Xem lỗi hay mắc →</a>
     </div>
-    <div class="tabs" id="ftabs">
-      <button class="active" data-f="all">Tất cả</button>
-      <button data-f="task1">Task 1</button>
-      <button data-f="task2">Task 2</button>
+    <div class="row filter-bar">
+      <div class="tabs" id="ftabs" style="margin:0">
+        <button class="active" data-f="all">Tất cả</button>
+        <button data-f="task1">Task 1</button>
+        <button data-f="task2">Task 2</button>
+      </div>
+      <select id="fcat" class="filter-select"><option value="">Mọi dạng bài</option>${[...new Set(prompts.map((p) => p.category).filter(Boolean))].sort().map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+      <select id="fdone" class="filter-select"><option value="">Tất cả đề</option><option value="todo">Chưa làm</option><option value="done">Đã làm</option></select>
+      <input type="search" id="fsearch" class="filter-search" placeholder="🔎 Tìm đề…">
     </div>
     <div class="grid cols-3" id="plist"></div>
     <h2 style="margin-top:32px">Bài đã nộp</h2>
@@ -459,8 +481,17 @@ async function viewStudentHome(ctx) {
         </tr>`).join('')}</tbody></table>` : '<div class="empty">Bạn chưa nộp bài nào.</div>'}
     </div>`;
 
-  const renderList = (f) => {
-    const list = prompts.filter((p) => f === 'all' || p.task_type === f);
+  let curF = 'all';
+  const renderList = (f = curF) => {
+    curF = f;
+    const q = (document.getElementById('fsearch').value || '').trim().toLowerCase();
+    const cat = document.getElementById('fcat').value;
+    const done = document.getElementById('fdone').value;
+    const doneSet = new Set(subs.map((x) => x.prompt_id));
+    const list = prompts.filter((p) => (f === 'all' || p.task_type === f)
+      && (!cat || p.category === cat)
+      && (!done || (done === 'done') === doneSet.has(p.id))
+      && (!q || `${p.title} ${p.prompt} ${p.category}`.toLowerCase().includes(q)));
     document.getElementById('plist').innerHTML = list.length ? list.map((p) => {
       const mine = subs.filter((s) => s.prompt_id === p.id);
       const best = Math.max(...mine.map((s) => Number(s.band_overall) || 0), 0);
@@ -476,9 +507,12 @@ async function viewStudentHome(ctx) {
             ${mine.length ? ` · đã viết ${mine.length} lần${best ? `, cao nhất ${fmtBand(best)}` : ''}` : ''}</div>
           <div class="row"><a class="btn" href="#/write/${p.id}">Viết bài</a></div>
         </div>`;
-    }).join('') : '<div class="empty">Giáo viên chưa mở đề nào cho lớp của bạn.</div>';
+    }).join('') : `<div class="empty">${prompts.length ? 'Không có đề nào khớp với bộ lọc.' : 'Giáo viên chưa mở đề nào cho lớp của bạn.'}</div>`;
   };
   renderList('all');
+  ['fcat', 'fdone'].forEach((id) => document.getElementById(id).addEventListener('change', () => renderList()));
+  let st;
+  document.getElementById('fsearch').addEventListener('input', () => { clearTimeout(st); st = setTimeout(() => renderList(), 150); });
   document.querySelectorAll('#ftabs button').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('#ftabs button').forEach((x) => x.classList.toggle('active', x === b));
     renderList(b.dataset.f);
@@ -1881,9 +1915,14 @@ async function viewPrompts(ctx) {
   $app.innerHTML = `
     <div class="page-head"><div><h1>Đề bài</h1><p class="muted">${data.length} đề. Mở đề cho từng lớp ở trang <a href="#/t/students?tab=prompts">Lớp học → Đề bài</a>, hoặc ngay trong trang sửa đề.</p></div>
       <a class="btn" href="#/t/prompt/new">+ Thêm đề mới</a></div>
+    <div class="row filter-bar" style="margin-bottom:10px">
+      <input type="search" id="pl-search" class="filter-search" placeholder="🔎 Tìm đề…">
+      <select id="pl-type" class="filter-select"><option value="">Task 1 + 2</option><option value="task1">Task 1</option><option value="task2">Task 2</option></select>
+      <select id="pl-cat" class="filter-select"><option value="">Mọi dạng bài</option>${[...new Set(data.map((p) => p.category).filter(Boolean))].sort().map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+    </div>
     <div class="card">${data.length ? `
       <table class="list"><thead><tr><th>Đề</th><th>Loại</th><th>Thời gian</th><th>Đang mở cho lớp</th><th></th></tr></thead>
-      <tbody>${data.map((p) => `<tr>
+      <tbody>${data.map((p) => `<tr data-q="${esc(`${p.title} ${p.category}`.toLowerCase())}" data-type="${p.task_type}" data-cat="${esc(p.category || '')}">
         <td><strong>${esc(p.title)}</strong>${p.is_active ? '' : ' <span class="badge">Đã ẩn</span>'}</td>
         <td><span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span> ${esc(p.category)}</td>
         <td class="small">${p.time_limit_min} phút · ${p.min_words} từ</td>
@@ -1891,6 +1930,16 @@ async function viewPrompts(ctx) {
         <td style="white-space:nowrap"><button class="btn ghost small" data-preview="${p.id}">Xem trước</button> <a class="btn ghost small" href="#/t/prompt/${p.id}">Sửa</a></td></tr>`).join('')}</tbody></table>`
     : '<div class="empty">Chưa có đề nào.</div>'}</div>`;
   $app.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => previewPrompt(Number(b.dataset.preview))));
+  const filter = () => {
+    const q = document.getElementById('pl-search').value.trim().toLowerCase();
+    const ty = document.getElementById('pl-type').value;
+    const cat = document.getElementById('pl-cat').value;
+    $app.querySelectorAll('tr[data-q]').forEach((r) => {
+      r.hidden = (q && !r.dataset.q.includes(q)) || (ty && r.dataset.type !== ty) || (cat && r.dataset.cat !== cat);
+    });
+  };
+  document.getElementById('pl-search').addEventListener('input', filter);
+  ['pl-type', 'pl-cat'].forEach((id) => document.getElementById(id).addEventListener('change', filter));
 }
 
 async function viewPromptEdit(ctx) {
@@ -2017,10 +2066,12 @@ Sweden | #2fae3a | 1940: 7, 1960: 9, 1980: 14, 1993: 13">${esc(formatChartText(p
   document.getElementById('img-file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { toast('Ảnh tối đa 5 MB.', 'error'); return; }
-    toast('Đang tải ảnh…');
-    const path = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const { error } = await sb.storage.from('prompt-images').upload(path, file, { contentType: file.type });
+    if (file.size > 15 * 1024 * 1024) { toast('Ảnh tối đa 15 MB.', 'error'); return; }
+    toast('Đang nén và tải ảnh…');
+    const up = await compressImage(file);
+    const base = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const path = `${Date.now()}-${base}.${up.type === 'image/webp' ? 'webp' : (file.name.split('.').pop() || 'png')}`;
+    const { error } = await sb.storage.from('prompt-images').upload(path, up, { contentType: up.type });
     if (error) { toast('Tải ảnh lỗi: ' + error.message, 'error', 6000); return; }
     const { data } = sb.storage.from('prompt-images').getPublicUrl(path);
     form.image_url.value = data.publicUrl;
@@ -2163,7 +2214,7 @@ function classPromptsCardHTML(cls, prompts, openRows, subs, students) {
       <div class="topic-group-head"><span class="badge ${task}">${label}</span>
         <span class="muted small" data-count="${task}">${items.filter((p) => open.has(p.id)).length} / ${items.length} đang mở</span></div>
       ${items.map((p) => `
-        <div class="topic-row">
+        <div class="topic-row" data-q="${esc(`${p.title} ${p.category}`.toLowerCase())}" data-cat="${esc(p.category || '')}">
           <div class="topic-main">
             <strong>${esc(p.title)}</strong>
             ${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}
@@ -2184,6 +2235,11 @@ function classPromptsCardHTML(cls, prompts, openRows, subs, students) {
         <span class="muted"><strong id="open-total">${active.filter((p) => open.has(p.id)).length}</strong> / ${active.length} đề đang mở</span>
       </div>
       <p class="muted small" style="margin-top:6px">Bật công tắc để đề hiện cho học sinh lớp ${esc(cls.code)}. Tắt đi thì đề ẩn với lớp, nhưng bài các em đã làm vẫn giữ nguyên.</p>
+      <div class="row filter-bar" style="margin-top:8px">
+        <input type="search" id="cp-search" class="filter-search" placeholder="🔎 Tìm đề…">
+        <select id="cp-cat" class="filter-select"><option value="">Mọi dạng bài</option>${[...new Set(active.map((p) => p.category).filter(Boolean))].sort().map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+        <select id="cp-open" class="filter-select"><option value="">Tất cả</option><option value="on">Đang mở</option><option value="off">Đang đóng</option></select>
+      </div>
       ${active.length ? section('task2', 'Task 2') + section('task1', 'Task 1') : '<div class="empty">Chưa có đề nào. Vào menu <a href="#/t/prompts">Đề bài</a> để thêm đề.</div>'}
       ${hidden ? `<p class="small muted" style="margin-top:12px">${hidden} đề đang bị ẩn ở trang <a href="#/t/prompts">Đề bài</a> nên không hiện ở đây.</p>` : ''}
     </div>`;
@@ -2218,6 +2274,16 @@ function bindClassPrompts(cls, prompts, openRows) {
     refreshCounts();
   }));
   $app.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => previewPrompt(Number(b.dataset.preview))));
+  const filter = () => {
+    const q = (document.getElementById('cp-search')?.value || '').trim().toLowerCase();
+    const cat = document.getElementById('cp-cat')?.value || '';
+    const op = document.getElementById('cp-open')?.value || '';
+    $app.querySelectorAll('.topic-row').forEach((r) => {
+      const on = r.querySelector('[data-open]').checked;
+      r.hidden = (q && !r.dataset.q.includes(q)) || (cat && r.dataset.cat !== cat) || (op === 'on' && !on) || (op === 'off' && on);
+    });
+  };
+  ['cp-search', 'cp-cat', 'cp-open'].forEach((id) => document.getElementById(id)?.addEventListener(id === 'cp-search' ? 'input' : 'change', filter));
 }
 
 async function previewPrompt(id) {

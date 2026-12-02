@@ -481,3 +481,9 @@ table.dt td.cell.sel { background: #fde68a; outline: 2.5px solid #ea580c; outlin
 .fb2-others summary { font-weight: 700; cursor: pointer; }
 .fb2-others .fb-pop-card { border-left: 3px solid var(--c); padding: 5px 10px; margin: 6px 0; background: #fcfcfd; border-radius: 6px; }
 .fb2-others .fb2-sec { margin-top: 10px; }
+
+/* ---------- Bộ lọc đề ---------- */
+.filter-bar { gap: 8px; margin-bottom: 14px; }
+.filter-select { width: auto; padding: 6px 10px; font-size: .88rem; border-radius: 99px; }
+.filter-search { width: auto; flex: 1; min-width: 160px; max-width: 320px; padding: 6px 12px; font-size: .88rem; border-radius: 99px; }
+.topic-row[hidden], tr[hidden] { display: none !important; }
