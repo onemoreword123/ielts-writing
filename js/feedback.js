@@ -11,7 +11,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
 ));
 
 export const FB_TAGS = {
-  TA: { label: 'TA', name: 'Task Achievement', color: '#db2777' },
+  TA: { label: 'TA', name: 'Task Achievement', color: '#dc2626' },
   CC: { label: 'CC', name: 'Coherence & Cohesion', color: '#9333ea' },
   LR: { label: 'LR', name: 'Lexical Resource', color: '#2563eb' },
   GRA: { label: 'GRA', name: 'Grammar', color: '#ea580c' },
@@ -283,46 +283,75 @@ function finishRows(rows) {
 }
 
 // ----- Hiển thị (cho học sinh và xem trước) -----
+// Bài chữa đọc liền mạch: mỗi phần (INTRO, OVERVIEW…) là một đoạn.
+// Bấm vào chỗ sửa → hiện khung chú thích ngay dưới chữ đó.
+const cardHTML = (c) => {
+  const t = FB_TAGS[c.tag] || FB_TAGS.NOTE;
+  return `<div class="fb-pop-card" style="--c:${t.color}"><span class="fb-tag">[${esc(t.label)}]</span> ${c.html}</div>`;
+};
+
 export function feedbackHTML(rows) {
   if (!rows || !rows.length) return '<div class="empty">Chưa có bài chữa.</div>';
-  return `<div class="fb">${rows.map((r, ri) => {
-    if (r.section !== undefined) return `<div class="fb-section">${esc(r.section)}</div>`;
-    return `<div class="fb-row">
-      <div class="fb-essay">${r.essay}</div>
-      <div class="fb-comments">${(r.comments || []).map((c, ci) => {
-        const t = FB_TAGS[c.tag] || FB_TAGS.NOTE;
-        return `<div class="fb-c fb-${c.tag}" data-cid="${ri}-${ci}" style="--c:${t.color}"><span class="fb-tag">${esc(t.label)}</span> ${c.html}</div>`;
-      }).join('')}</div>
-    </div>`;
-  }).join('')}</div>`;
+  // gom các dòng thành đoạn theo phần
+  const paras = [];
+  let cur = null;
+  rows.forEach((r, ri) => {
+    if (r.section !== undefined) { cur = { title: r.section, parts: [], others: [] }; paras.push(cur); return; }
+    if (!cur) { cur = { title: '', parts: [], others: [] }; paras.push(cur); }
+    cur.parts.push(r.essay.replace(/^<p>|<\/p>$/g, '').replace(/<\/p>\s*<p>/g, '<br>'));
+    const linked = new Set((r.units || []).map((u) => u.c).filter((c) => c !== null && c !== undefined && c >= 0));
+    (r.comments || []).forEach((c, ci) => { if (!linked.has(ci)) cur.others.push({ ...c, ri, ci }); });
+  });
+  const others = paras.filter((p) => p.others.length);
+  // dữ liệu ghi chú cho popup
+  const data = {};
+  rows.forEach((r, ri) => (r.comments || []).forEach((c, ci) => { data[`${ri}-${ci}`] = c; }));
+  return `<div class="fb2" data-fb="${esc(JSON.stringify(data))}">
+    <div class="fb2-essay">${paras.map((p) => `${p.title ? `<div class="fb2-sec">${esc(p.title)}</div>` : ''}<p>${p.parts.join(' ')}</p>`).join('')}</div>
+    ${others.length ? `<details class="fb2-others" open><summary>💬 Nhận xét khác (${others.reduce((n, p) => n + p.others.length, 0)})</summary>
+      ${others.map((p) => `${p.title ? `<div class="fb2-sec small">${esc(p.title)}</div>` : ''}${p.others.map((c) => cardHTML(c)).join('')}`).join('')}
+    </details>` : ''}
+    <div class="fb-pop" hidden></div>
+  </div>`;
 }
 
 export function feedbackLegendHTML() {
   return `<div class="fb-legend">${['TA', 'CC', 'LR', 'GRA'].map((k) => `<span class="err err-${k}">${k}</span>`).join('')}
-    <span class="small muted">· Bấm vào chỗ tô màu để xem giải thích</span></div>`;
+    <span class="small muted">· Bấm vào chữ được tô màu để xem chú thích</span></div>`;
 }
 
 export function wireFeedback(root) {
-  const flash = (els) => {
-    root.querySelectorAll('.flash').forEach((e) => e.classList.remove('flash'));
-    els.forEach((e) => { e.classList.remove('flash'); void e.offsetWidth; e.classList.add('flash'); });
-  };
+  const close = () => { root.querySelectorAll('.fb-pop').forEach((p) => { p.hidden = true; }); root.querySelectorAll('.err.on').forEach((e) => e.classList.remove('on')); };
   root.addEventListener('click', (e) => {
+    if (e.target.closest('.fb-pop-x')) { close(); return; }
+    if (e.target.closest('.fb-pop')) return;
     const er = e.target.closest('.err[data-e]');
-    if (er) {
-      const card = er.dataset.c ? root.querySelector(`.fb-c[data-cid="${er.dataset.c}"]`) : null;
-      const errs = er.dataset.c ? [...root.querySelectorAll(`.err[data-c="${er.dataset.c}"]`)] : [er];
-      flash([...errs, ...(card ? [card] : [])]);
-      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      return;
-    }
-    const card = e.target.closest('.fb-c[data-cid]');
-    if (card) {
-      const errs = [...root.querySelectorAll(`.err[data-c="${card.dataset.cid}"]`)];
-      flash([card, ...errs]);
-      if (errs[0]) errs[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+    const box = er && er.closest('.fb2');
+    if (!er || !box) { close(); return; }
+    const pop = box.querySelector('.fb-pop');
+    let data = {};
+    try { data = JSON.parse(box.dataset.fb || '{}'); } catch { /* bỏ qua */ }
+    const c = er.dataset.c ? data[er.dataset.c] : null;
+    close();
+    er.classList.add('on');
+    if (er.dataset.c) box.querySelectorAll(`.err[data-c="${er.dataset.c}"]`).forEach((x) => x.classList.add('on'));
+    pop.innerHTML = `<button type="button" class="fb-pop-x" aria-label="Đóng">×</button>${c ? cardHTML(c) : '<div class="fb-pop-card" style="--c:#64748b"><span class="small muted">Chỗ này chưa có chú thích riêng.</span></div>'}`;
+    pop.hidden = false;
+    // đặt khung ngay dưới chữ được bấm
+    const br = box.getBoundingClientRect();
+    const rects = er.getClientRects();
+    const r = [...rects].find((x) => x.left <= e.clientX && e.clientX <= x.right && x.top <= e.clientY && e.clientY <= x.bottom) || rects[rects.length - 1] || er.getBoundingClientRect();
+    const w = Math.min(440, br.width - 16);
+    pop.style.width = `${w}px`;
+    let left = r.left - br.left;
+    left = Math.max(8, Math.min(left, br.width - w - 8));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${r.bottom - br.top + 8}px`;
+    const arrow = Math.max(14, Math.min(r.left - br.left - left + Math.min(r.width / 2, 40), w - 20));
+    pop.style.setProperty('--ax', `${arrow}px`);
   });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.addEventListener('click', (e) => { if (root.isConnected && !root.contains(e.target)) close(); });
 }
 
 // ----- Đoán loại lỗi cụ thể từ lời giải thích (để thống kê) -----
