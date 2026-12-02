@@ -45,14 +45,18 @@ function cleanColor(c, ignore) {
 }
 
 // Chuyển 1 nút HTML (từ clipboard) thành HTML sạch chỉ giữ định dạng cần thiết
-function cleanNode(n) {
+function cleanNode(n, opt = {}) {
   if (n.nodeType === 3) return esc(n.nodeValue.replace(/ /g, ' ').replace(/[\r\n]+/g, ' '));
   if (n.nodeType !== 1) return '';
   const tag = n.nodeName.toUpperCase();
   if (/^(SCRIPT|STYLE|META|LINK|TITLE|HEAD|XML|svg|IMG|OBJECT|IFRAME|BUTTON|INPUT|SELECT|TEXTAREA)$/i.test(tag)) return '';
-  if (tag.includes(':')) return tag === 'O:P' ? '' : [...n.childNodes].map(cleanNode).join('');
+  if (tag.includes(':')) return tag === 'O:P' ? '' : [...n.childNodes].map((c) => cleanNode(c, opt)).join('');
   if (tag === 'BR') return '<br>';
-  let inner = [...n.childNodes].map(cleanNode).join('');
+  let inner = [...n.childNodes].map((c) => cleanNode(c, opt)).join('');
+  if (opt.keepErr && n.classList && n.classList.contains('err') && n.dataset.c) {
+    const t = (n.className.match(/err-(TA|CC|LR|GRA|GOOD|NOTE|X)\b/) || [])[1] || 'X';
+    return inner.trim() ? `<span class="err err-${t}" data-c="${esc(n.dataset.c)}">${inner}</span>` : '';
+  }
   const block = /^(P|DIV|LI|H[1-6]|BLOCKQUOTE|TR)$/.test(tag);
   if (!inner.replace(/<br>/g, '').trim()) return block ? '' : inner;
 
@@ -82,8 +86,64 @@ function cleanNode(n) {
   return inner;
 }
 
-export function cleanHTML(el) {
-  return [...el.childNodes].map(cleanNode).join('').replace(/(<br>\s*){3,}/g, '<br><br>').trim();
+export function cleanHTML(el, opt = {}) {
+  return [...el.childNodes].map((c) => cleanNode(c, opt)).join('').replace(/(<br>\s*){3,}/g, '<br><br>').trim();
+}
+
+// Lấy HTML sạch từ clipboard (để dán vào khung chữa / ô chú thích)
+export function cleanPaste(html, plain) {
+  if (html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return cleanHTML(doc.body);
+  }
+  return esc(plain || '').replace(/\r?\n\r?\n/g, '</p><p>').replace(/\r?\n/g, '<br>');
+}
+
+// Chuyển khung chữa trực tiếp → dữ liệu lưu (1 dòng dạng "doc")
+// comments: { id: {tag, html} } ; trong khung, chỗ chú thích là <span class="err err-TAG" data-c="id">
+export function buildDocRows(editorEl, comments) {
+  const tmp = document.createElement('div');
+  tmp.innerHTML = cleanHTML(editorEl, { keepErr: true });
+  const order = [];
+  tmp.querySelectorAll('.err[data-c]').forEach((sp) => {
+    const id = sp.dataset.c;
+    if (!comments[id]) { sp.replaceWith(...sp.childNodes); return; }
+    if (!order.includes(id)) order.push(id);
+  });
+  const list = order.map((id) => ({ tag: comments[id].tag, html: comments[id].html }));
+  const units = [];
+  tmp.querySelectorAll('.err[data-c]').forEach((sp, ui) => {
+    const ci = order.indexOf(sp.dataset.c);
+    sp.className = `err err-${list[ci].tag}`;
+    sp.dataset.c = `0-${ci}`;
+    sp.dataset.e = `0-${ui}`;
+    const wrong = [...sp.querySelectorAll('s')].map((x) => x.textContent).join(' ').trim();
+    const right = [...sp.querySelectorAll('[style*="color"]')].filter((x) => !x.closest('s')).map((x) => x.textContent).join(' ').trim();
+    units.push({ wrong, right, c: ci });
+  });
+  // bọc chữ rời thành đoạn
+  let html = tmp.innerHTML.trim();
+  if (html && !/^<p[\s>]/.test(html)) html = `<p>${html}</p>`;
+  return [{ doc: true, essay: html, comments: list, units }];
+}
+
+// Ngược lại: dữ liệu lưu → nội dung khung chữa + danh sách chú thích
+export function docToEditor(rows) {
+  const r = rows && rows[0];
+  if (!r || !r.doc) return null;
+  const comments = {};
+  const tmp = document.createElement('div');
+  tmp.innerHTML = r.essay;
+  tmp.querySelectorAll('.err[data-c]').forEach((sp) => {
+    const ci = Number(String(sp.dataset.c).split('-')[1]);
+    const c = r.comments[ci];
+    if (!c) { sp.replaceWith(...sp.childNodes); return; }
+    const id = `c${ci}`;
+    comments[id] = { tag: c.tag, html: c.html };
+    sp.dataset.c = id;
+    sp.removeAttribute('data-e');
+  });
+  return { html: tmp.innerHTML, comments };
 }
 
 const textOf = (html) => {
@@ -126,6 +186,13 @@ function splitComments(cellEl) {
     }
   });
   return comments;
+}
+
+// Tách thẻ [TA] ở đầu nhận xét: trả về {tag, html}
+export function splitTag(html) {
+  const txt = textOf(html);
+  const m = txt.match(/^\[([^\]]{1,10})\]/);
+  return m ? { tag: normTag(m[1]), html: stripLeadingTag(html, m[0]) } : { tag: '', html };
 }
 
 function stripLeadingTag(html, tagText) {
@@ -297,8 +364,9 @@ export function feedbackHTML(rows) {
   let cur = null;
   rows.forEach((r, ri) => {
     if (r.section !== undefined) { cur = { title: r.section, parts: [], others: [] }; paras.push(cur); return; }
+    if (r.doc) { cur = { title: '', parts: [], others: [], raw: r.essay }; paras.push(cur); }
     if (!cur) { cur = { title: '', parts: [], others: [] }; paras.push(cur); }
-    cur.parts.push(r.essay.replace(/^<p>|<\/p>$/g, '').replace(/<\/p>\s*<p>/g, '<br>'));
+    if (!r.doc) cur.parts.push(r.essay.replace(/^<p>|<\/p>$/g, '').replace(/<\/p>\s*<p>/g, '<br>'));
     const linked = new Set((r.units || []).map((u) => u.c).filter((c) => c !== null && c !== undefined && c >= 0));
     (r.comments || []).forEach((c, ci) => { if (!linked.has(ci)) cur.others.push({ ...c, ri, ci }); });
   });
@@ -307,7 +375,7 @@ export function feedbackHTML(rows) {
   const data = {};
   rows.forEach((r, ri) => (r.comments || []).forEach((c, ci) => { data[`${ri}-${ci}`] = c; }));
   return `<div class="fb2" data-fb="${esc(JSON.stringify(data))}">
-    <div class="fb2-essay">${paras.map((p) => `${p.title ? `<div class="fb2-sec">${esc(p.title)}</div>` : ''}<p>${p.parts.join(' ')}</p>`).join('')}</div>
+    <div class="fb2-essay">${paras.map((p) => (p.raw !== undefined ? p.raw : `${p.title ? `<div class="fb2-sec">${esc(p.title)}</div>` : ''}<p>${p.parts.join(' ')}</p>`)).join('')}</div>
     ${others.length ? `<details class="fb2-others" open><summary>💬 Nhận xét khác (${others.reduce((n, p) => n + p.others.length, 0)})</summary>
       ${others.map((p) => `${p.title ? `<div class="fb2-sec small">${esc(p.title)}</div>` : ''}${p.others.map((c) => cardHTML(c)).join('')}`).join('')}
     </details>` : ''}

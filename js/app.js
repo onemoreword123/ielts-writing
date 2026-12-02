@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021711';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021721';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612021711';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS } from './feedback.js?v=202612021711';
+} from './core.js?v=202612021721';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612021721';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -1607,8 +1607,28 @@ async function viewGrade(ctx) {
           ${promptVisualHTML(p)}
         </details>
         <div class="tabs mode-tabs" id="mode-tabs" style="margin-top:14px">
-          <button data-mode="paste">📋 Dán bài chữa từ Word</button>
-          <button data-mode="mark">🖱️ Đánh dấu trên web</button>
+          <button data-mode="direct">✍️ Chữa trực tiếp</button>
+          <button data-mode="paste">📋 Dán bảng từ Word</button>
+          <button data-mode="mark">🖱️ Đánh dấu nhanh</button>
+        </div>
+        <div id="mode-direct">
+          <div class="info-box">Sửa thẳng vào bài: gõ hoặc <b>dán chữ đã sửa</b> (giữ gạch ngang, màu, đậm, nghiêng). <b>Bôi đen</b> chỗ sai rồi bấm <b>💬 Chú thích</b> để thêm nhận xét. Bấm vào chỗ đã chú thích để sửa hoặc xoá.</div>
+          <div class="ed-toolbar" id="ed-toolbar">
+            <button type="button" data-cmd="strike" title="Gạch ngang (chữ sai)"><s>Sai</s></button>
+            <button type="button" data-cmd="red" title="Chữ sửa: đỏ, in đậm"><b style="color:#dc2626">Sửa</b></button>
+            <button type="button" data-cmd="bold" title="In đậm (Ctrl+B)"><b>B</b></button>
+            <button type="button" data-cmd="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>
+            <button type="button" data-cmd="clear" title="Xoá định dạng của phần đang chọn">Xoá định dạng</button>
+            <span class="spacer"></span>
+            <button type="button" data-cmd="comment" class="ed-cbtn">💬 Chú thích</button>
+            <button type="button" data-cmd="reset" title="Bỏ hết phần sửa, lấy lại bài gốc của học sinh">↺ Bài gốc</button>
+          </div>
+          <div class="ed-wrap" id="ed-wrap">
+            <div class="ed" id="ed" contenteditable="true" spellcheck="false"></div>
+            <button type="button" class="ed-float" id="ed-float" hidden>💬 Chú thích</button>
+            <div class="ed-pop" id="ed-pop" hidden></div>
+          </div>
+          <div class="small muted" id="ed-stats" style="margin-top:6px"></div>
         </div>
         <div id="mode-paste">
           <div class="info-box">Copy <b>cả bảng 2 cột</b> (Bài làm đã chấm | Loại lỗi) trong Word hoặc Google Docs, bấm vào ô bên dưới rồi <b>Ctrl + V</b>.
@@ -1802,11 +1822,161 @@ async function viewGrade(ctx) {
   const setMode = (m) => {
     document.querySelectorAll('#mode-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
     document.getElementById('mode-paste').hidden = m !== 'paste';
+    document.getElementById('mode-direct').hidden = m !== 'direct';
+    curMode = m;
     document.getElementById('mode-mark').hidden = m !== 'mark';
     document.getElementById('mark-side').hidden = m !== 'mark';
   };
+  let curMode = 'direct';
   document.querySelectorAll('#mode-tabs button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
-  setMode(fbRows || !list.length ? 'paste' : 'mark');
+  const isDocFb = !!(fbRows && fbRows[0] && fbRows[0].doc);
+  setMode(isDocFb || (!fbRows && !list.length) ? 'direct' : fbRows ? 'paste' : 'mark');
+
+  // ===== Chữa trực tiếp =====
+  const ed = document.getElementById('ed');
+  const edWrap = document.getElementById('ed-wrap');
+  const edFloat = document.getElementById('ed-float');
+  const edPop = document.getElementById('ed-pop');
+  let edComments = {};
+  let edSeq = 0;
+  let directDirty = false;
+  let savedRange = null;
+  let lastTag = 'TA';
+  const originalHTML = () => (s.content || '').split(/\n+/).map((x) => x.trim()).filter(Boolean).map((x) => `<p>${esc(x)}</p>`).join('');
+  const loadDoc = () => {
+    const d = isDocFb ? docToEditor(fbRows) : null;
+    ed.innerHTML = d ? d.html : originalHTML();
+    edComments = d ? d.comments : {};
+    edSeq = Object.keys(edComments).length + 1;
+  };
+  loadDoc();
+  const edStats = () => {
+    const c = { TA: 0, CC: 0, LR: 0, GRA: 0, GOOD: 0, NOTE: 0 };
+    Object.values(edComments).forEach((x) => { c[x.tag] = (c[x.tag] || 0) + 1; });
+    document.getElementById('ed-stats').innerHTML = `Chú thích: ${['TA', 'CC', 'LR', 'GRA', 'GOOD'].map((k) => `<b style="color:${FB_TAGS[k].color}">${FB_TAGS[k].label} ${c[k]}</b>`).join(' · ')}${directDirty ? ' · <span style="color:var(--warn)">chưa lưu</span>' : ''}`;
+  };
+  edStats();
+  const markDirty = () => { directDirty = true; edStats(); };
+  try { document.execCommand('styleWithCSS', false, true); } catch { /* bỏ qua */ }
+  const exec = (cmd, val) => { ed.focus(); document.execCommand(cmd, false, val); markDirty(); };
+  document.querySelectorAll('#ed-toolbar button').forEach((b) => {
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // giữ vùng đang chọn
+    b.addEventListener('click', async () => {
+      const c = b.dataset.cmd;
+      if (c === 'strike') exec('strikeThrough');
+      else if (c === 'red') { exec('foreColor', '#dc2626'); if (!document.queryCommandState('bold')) exec('bold'); }
+      else if (c === 'bold') exec('bold');
+      else if (c === 'italic') exec('italic');
+      else if (c === 'clear') exec('removeFormat');
+      else if (c === 'comment') { captureRange(); openEdPop(null); }
+      else if (c === 'reset') {
+        const yes = await confirmBox('Lấy lại bài gốc?', '<p>Mọi phần sửa và chú thích trong khung sẽ bị xoá.</p>', 'Lấy lại bài gốc', 'danger');
+        if (!yes) return;
+        ed.innerHTML = originalHTML(); edComments = {}; closeEdPop(); markDirty();
+      }
+    });
+  });
+  ed.addEventListener('input', markDirty);
+  ed.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const html = cleanPaste(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'));
+    document.execCommand('insertHTML', false, html);
+    markDirty();
+  });
+  const inEd = (node) => node && ed.contains(node.nodeType === 1 ? node : node.parentNode);
+  const captureRange = () => {
+    const sel = window.getSelection();
+    if (sel.rangeCount && !sel.isCollapsed && inEd(sel.anchorNode) && inEd(sel.focusNode)) savedRange = sel.getRangeAt(0).cloneRange();
+  };
+  const placeBox = (box, rect) => {
+    const wr = edWrap.getBoundingClientRect();
+    const w = Math.min(460, wr.width - 16);
+    box.style.width = box === edPop ? `${w}px` : '';
+    const left = Math.max(8, Math.min(rect.left - wr.left, wr.width - (box === edPop ? w : 140) - 8));
+    box.style.left = `${left}px`;
+    box.style.top = `${rect.bottom - wr.top + 8}px`;
+  };
+  const showFloat = () => {
+    const sel = window.getSelection();
+    if (!sel.rangeCount || sel.isCollapsed || !inEd(sel.anchorNode) || !edPop.hidden) { edFloat.hidden = true; return; }
+    captureRange();
+    const rects = sel.getRangeAt(0).getClientRects();
+    const r = rects[rects.length - 1];
+    if (!r) return;
+    edFloat.hidden = false;
+    placeBox(edFloat, r);
+  };
+  ed.addEventListener('mouseup', () => setTimeout(showFloat, 0));
+  ed.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift') showFloat(); else edFloat.hidden = true; });
+  edFloat.addEventListener('mousedown', (e) => e.preventDefault());
+  edFloat.addEventListener('click', () => { edFloat.hidden = true; openEdPop(null); });
+  ed.addEventListener('click', (e) => {
+    const sp = e.target.closest('.err[data-c]');
+    if (sp && window.getSelection().isCollapsed) openEdPop(sp);
+  });
+  const closeEdPop = () => { edPop.hidden = true; edPop.innerHTML = ''; ed.querySelectorAll('.err.on').forEach((x) => x.classList.remove('on')); };
+  document.addEventListener('mousedown', (e) => { if (!edPop.hidden && !edPop.contains(e.target) && !e.target.closest('#ed .err')) closeEdPop(); });
+  function openEdPop(span) {
+    let id = span ? span.dataset.c : null;
+    if (!span) {
+      if (!savedRange || savedRange.collapsed) { toast('Hãy bôi đen chỗ sai trước, rồi bấm 💬 Chú thích.', 'warn'); return; }
+      const inside = savedRange.commonAncestorContainer.nodeType === 1 ? savedRange.commonAncestorContainer.closest('.err[data-c]') : savedRange.commonAncestorContainer.parentElement.closest('.err[data-c]');
+      if (inside && ed.contains(inside)) { span = inside; id = inside.dataset.c; }
+    }
+    const c = id ? edComments[id] : { tag: lastTag, html: '' };
+    let tag = c.tag;
+    edPop.innerHTML = `
+      <div class="ed-pop-head">${span ? 'Sửa chú thích' : 'Thêm chú thích'}<button type="button" class="fb-pop-x" data-x>×</button></div>
+      <div class="ed-tags">${['TA', 'CC', 'LR', 'GRA', 'GOOD', 'NOTE'].map((k) => `<button type="button" data-tag="${k}" style="--c:${FB_TAGS[k].color}" class="${k === tag ? 'on' : ''}">${FB_TAGS[k].label}</button>`).join('')}</div>
+      <div class="ed-cbox" contenteditable="true" spellcheck="false" data-ph="Dán hoặc gõ nhận xét (giữ màu, đậm, nghiêng). Bắt đầu bằng [TA] thì web tự chọn TA.">${c.html}</div>
+      <div class="row" style="margin-top:8px"><button type="button" class="btn small" data-save>Lưu chú thích</button>
+        ${span ? '<button type="button" class="btn ghost small" data-del style="color:var(--danger);border-color:var(--danger)">Xoá chú thích</button>' : ''}
+        <span class="spacer"></span><button type="button" class="btn ghost small" data-x>Huỷ</button></div>`;
+    edPop.hidden = false;
+    const anchorRect = span ? span.getBoundingClientRect() : (() => { const rs = savedRange.getClientRects(); return rs[rs.length - 1] || savedRange.getBoundingClientRect(); })();
+    placeBox(edPop, anchorRect);
+    if (span) ed.querySelectorAll(`.err[data-c="${id}"]`).forEach((x) => x.classList.add('on'));
+    const cbox = edPop.querySelector('.ed-cbox');
+    const setTag = (k) => { tag = k; edPop.querySelectorAll('[data-tag]').forEach((b) => b.classList.toggle('on', b.dataset.tag === k)); };
+    edPop.querySelectorAll('[data-tag]').forEach((b) => b.addEventListener('click', () => setTag(b.dataset.tag)));
+    cbox.addEventListener('paste', (e) => {
+      e.preventDefault();
+      let html = cleanPaste(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain')).replace(/^<p>([\s\S]*)<\/p>$/, '$1');
+      if (!cbox.textContent.trim()) { const st = splitTag(html); if (st.tag) { setTag(st.tag); html = st.html; } }
+      document.execCommand('insertHTML', false, html);
+    });
+    edPop.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', closeEdPop));
+    edPop.querySelector('[data-save]').addEventListener('click', () => {
+      let html = cleanHTML(cbox);
+      const st = splitTag(html);
+      if (st.tag) { tag = st.tag; html = st.html; }
+      if (!cbox.textContent.trim()) { toast('Hãy nhập nhận xét.', 'warn'); return; }
+      if (!tag) tag = 'NOTE';
+      lastTag = tag;
+      if (span) {
+        edComments[id] = { tag, html };
+        ed.querySelectorAll(`.err[data-c="${id}"]`).forEach((x) => { x.className = `err err-${tag}`; });
+      } else {
+        id = `c${edSeq++}`;
+        edComments[id] = { tag, html };
+        const wrap = document.createElement('span');
+        wrap.className = `err err-${tag}`;
+        wrap.dataset.c = id;
+        wrap.appendChild(savedRange.extractContents());
+        savedRange.insertNode(wrap);
+        window.getSelection().removeAllRanges();
+      }
+      savedRange = null;
+      closeEdPop(); markDirty();
+    });
+    const del = edPop.querySelector('[data-del]');
+    if (del) del.addEventListener('click', () => {
+      ed.querySelectorAll(`.err[data-c="${id}"]`).forEach((x) => x.replaceWith(...x.childNodes));
+      delete edComments[id];
+      closeEdPop(); markDirty();
+    });
+    setTimeout(() => cbox.focus(), 0);
+  }
   const fbPreview = document.getElementById('fb-preview');
   const pasteZone = document.getElementById('paste-zone');
   const renderFb = () => {
@@ -1841,6 +2011,11 @@ async function viewGrade(ctx) {
     fbRows = null; fbDirty = true; renderFb();
   });
   const saveFeedback = async () => {
+    if (curMode === 'direct' && directDirty) {
+      fbRows = buildDocRows(ed, edComments);
+      if (!fbRows[0].essay) fbRows = null;
+      fbDirty = true;
+    }
     if (!fbDirty) return true;
     if (fbRows) {
       if (list.length && !confirm('Các lỗi đã đánh dấu trên web của bài này sẽ được thay bằng các lỗi trong bản dán (để thống kê). Tiếp tục?')) return false;
@@ -1859,6 +2034,8 @@ async function viewGrade(ctx) {
       if (e3) { toast(dbHint(e3), 'error', 9000); return false; }
     }
     fbDirty = false;
+    directDirty = false;
+    edStats();
     return true;
   };
 
