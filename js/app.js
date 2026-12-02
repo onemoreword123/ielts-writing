@@ -555,7 +555,7 @@ function chartSVG(chart, { interactive = false } = {}) {
 
 function promptVisualHTML(p) {
   if (hasChart(p)) {
-    return `<div class="chart-box">${chartSVG(p.chart)}</div>${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" src="${esc(p.image_url)}" alt=""></details>` : ''}`;
+    return `<div class="chart-box">${chartSVG(p.chart)}</div>${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" loading="lazy" src="${esc(p.image_url)}" alt=""></details>` : ''}`;
   }
   return p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="">` : '';
 }
@@ -712,7 +712,7 @@ async function viewWrite(ctx) {
             </div>
             <div class="chart-panel">👆 <strong>Bấm vào một đoạn đường</strong> trên biểu đồ để xem mẫu câu phù hợp (tăng, giảm, ổn định) kèm số liệu. <strong>Bấm vào một điểm</strong> để xem mẫu câu đạt đỉnh, chạm đáy, điểm đầu và điểm cuối.</div>
           </div>
-          ${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" src="${esc(p.image_url)}" alt=""></details>` : ''}`
+          ${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" loading="lazy" src="${esc(p.image_url)}" alt=""></details>` : ''}`
           : p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">` : ''}
         ${readingLinksHTML(p.reading_links)}
         <hr style="border:none;border-top:1px solid var(--line);margin:18px 0">
