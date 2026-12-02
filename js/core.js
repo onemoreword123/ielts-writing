@@ -1,9 +1,9 @@
 // Các hàm/hằng số dùng chung (không phụ thuộc giao diện)
 
 export const CRITERIA = {
-  TA:  { short: 'TA',  name: 'Task Achievement / Response', vi: 'Hoàn thành yêu cầu đề', color: '#2563eb' },
+  TA:  { short: 'TA',  name: 'Task Achievement / Response', vi: 'Hoàn thành yêu cầu đề', color: '#db2777' },
   CC:  { short: 'CC',  name: 'Coherence & Cohesion',        vi: 'Mạch lạc & liên kết',  color: '#9333ea' },
-  LR:  { short: 'LR',  name: 'Lexical Resource',            vi: 'Từ vựng',              color: '#0d9488' },
+  LR:  { short: 'LR',  name: 'Lexical Resource',            vi: 'Từ vựng',              color: '#2563eb' },
   GRA: { short: 'GRA', name: 'Grammatical Range & Accuracy', vi: 'Ngữ pháp',            color: '#ea580c' },
 };
 

@@ -1,10 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021646';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021657';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612021646';
+} from './core.js?v=202612021657';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS } from './feedback.js?v=202612021657';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -1217,12 +1218,14 @@ async function viewResult(ctx) {
   if (error) throw error;
   if (!s) { renderError('Không tìm thấy bài làm.'); return; }
   const p = s.prompts || {};
-  const [{ data: anns }, { data: ans }] = await Promise.all([
+  const [{ data: anns }, { data: ans }, fbRes] = await Promise.all([
     sb.from('annotations').select('*').eq('submission_id', id).order('start_offset'),
     sb.from('prompt_answers').select('model_answer').eq('prompt_id', s.prompt_id).maybeSingle(),
+    sb.from('submission_feedback').select('rows').eq('submission_id', id).maybeSingle(),
   ]);
   if (!ctx.alive()) return;
   const list = anns || [];
+  const fbRows = fbRes && !fbRes.error && fbRes.data && Array.isArray(fbRes.data.rows) && fbRes.data.rows.length ? fbRes.data.rows : null;
   const graded = s.status === 'graded';
   const isTeacher = state.profile.role === 'teacher';
   const counts = { TA: 0, CC: 0, LR: 0, GRA: 0 };
@@ -1265,6 +1268,16 @@ async function viewResult(ctx) {
       ${promptVisualHTML(p)}
     </details>
 
+    ${graded && fbRows ? `
+    <div class="card" style="margin-top:16px">
+      <div class="row between" style="margin-bottom:6px">
+        <h2 style="margin:0">✍️ Bài chữa chi tiết</h2>
+        <div class="tabs" id="fbtabs" style="margin:0"><button class="active" data-v="fb">Bài chữa</button><button data-v="orig">Bài gốc</button></div>
+      </div>
+      ${feedbackLegendHTML()}
+      <div id="fb-view">${feedbackHTML(fbRows)}</div>
+      <div id="fb-orig" class="essay-view" hidden>${esc(s.content)}</div>
+    </div>` : `
     <div class="grade-layout" style="margin-top:16px">
       <div>
         <div class="row between" style="margin-bottom:8px">
@@ -1283,7 +1296,7 @@ async function viewResult(ctx) {
           </div>
           <div id="errlist"></div>` : ''}
       </div>
-    </div>
+    </div>`}
 
     ${ans?.model_answer ? `
       <details class="card" style="margin-top:20px" ${graded ? '' : 'open'}>
@@ -1291,6 +1304,15 @@ async function viewResult(ctx) {
         <div class="model-answer" style="margin-top:12px">${esc(ans.model_answer)}</div>
       </details>` : ''}`;
 
+  if (graded && fbRows) {
+    wireFeedback(document.getElementById('fb-view'));
+    document.querySelectorAll('#fbtabs button').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('#fbtabs button').forEach((x) => x.classList.toggle('active', x === b));
+      document.getElementById('fb-view').hidden = b.dataset.v !== 'fb';
+      document.getElementById('fb-orig').hidden = b.dataset.v !== 'orig';
+    }));
+    return;
+  }
   const essayEl = document.getElementById('essay');
   essayEl.innerHTML = highlightedHTML(s.content, list);
   if (!graded) return;
@@ -1508,11 +1530,15 @@ async function viewQueue(ctx) {
 // =====================================================================
 async function viewGrade(ctx) {
   const id = Number(ctx.params[0]);
-  const [{ data: s, error }, { data: anns }, { data: historyData }] = await Promise.all([
+  const [{ data: s, error }, { data: anns }, { data: historyData }, fbRes] = await Promise.all([
     sb.from('submissions').select('*, prompts(*), profiles(full_name)').eq('id', id).maybeSingle(),
     sb.from('annotations').select('*').eq('submission_id', id).order('start_offset'),
     sb.from('annotations').select('criterion, tag, correction, explanation').order('created_at', { ascending: false }).limit(500),
+    sb.from('submission_feedback').select('rows').eq('submission_id', id).maybeSingle(),
   ]);
+  const fbTableMissing = !!(fbRes && fbRes.error);
+  let fbRows = fbRes && fbRes.data && Array.isArray(fbRes.data.rows) && fbRes.data.rows.length ? fbRes.data.rows : null;
+  let fbDirty = false;
   if (!ctx.alive()) return;
   if (error) throw error;
   if (!s) { renderError('Không tìm thấy bài làm.'); return; }
@@ -1546,8 +1572,26 @@ async function viewGrade(ctx) {
           <div class="prompt-text" style="margin-top:10px">${esc(p.prompt || '')}</div>
           ${promptVisualHTML(p)}
         </details>
-        <div class="info-box" style="margin:14px 0 10px">🖱️ <strong>Bôi đen</strong> một từ/câu trong bài để đánh dấu lỗi. Bấm vào chỗ đã tô màu để xem lỗi.</div>
-        <div class="essay-view selectable" id="essay"></div>
+        <div class="tabs mode-tabs" id="mode-tabs" style="margin-top:14px">
+          <button data-mode="paste">📋 Dán bài chữa từ Word</button>
+          <button data-mode="mark">🖱️ Đánh dấu trên web</button>
+        </div>
+        <div id="mode-paste">
+          <div class="info-box">Copy <b>cả bảng 2 cột</b> (Bài làm đã chấm | Loại lỗi) trong Word hoặc Google Docs, bấm vào ô bên dưới rồi <b>Ctrl + V</b>.
+            Gạch ngang, màu chữ, in đậm, in nghiêng và bôi màu đều được giữ nguyên. Mỗi ghi chú bắt đầu bằng <b>[Tốt]</b>, <b>[TA]</b>, <b>[CC]</b>, <b>[LR]</b> hoặc <b>[GRA]</b>.</div>
+          ${fbTableMissing ? '<div class="error-box" style="margin-top:8px">Cơ sở dữ liệu chưa có bảng lưu bài chữa (submission_feedback). Hãy chạy đoạn SQL Claude gửi trước khi dùng chức năng này.</div>' : ''}
+          <div class="paste-zone" id="paste-zone" contenteditable="true" spellcheck="false" data-ph="📋 Bấm vào đây rồi Ctrl + V để dán bảng chấm…"></div>
+          <div class="row" style="margin:6px 0 10px"><span id="fb-stats" class="small muted"></span><span class="spacer"></span>
+            <button class="btn ghost small" id="fb-clear" type="button">Xoá bản dán</button></div>
+          <div class="small muted" style="margin-bottom:4px">Xem trước: học sinh sẽ thấy đúng như dưới đây.</div>
+          ${feedbackLegendHTML()}
+          <div id="fb-preview"></div>
+          <details style="margin-top:10px"><summary class="small">Bài gốc của học sinh</summary><div class="essay-view" style="margin-top:6px">${esc(s.content)}</div></details>
+        </div>
+        <div id="mode-mark" hidden>
+          <div class="info-box" style="margin:0 0 10px">🖱️ <strong>Bôi đen</strong> một từ/câu trong bài để đánh dấu lỗi. Bấm vào chỗ đã tô màu để xem lỗi.</div>
+          <div class="essay-view selectable" id="essay"></div>
+        </div>
         <div class="card" style="margin-top:16px">
           <h3>Giám sát quá trình viết</h3>
           <div class="grid cols-2">
@@ -1577,6 +1621,7 @@ async function viewGrade(ctx) {
       </div>
 
       <div class="grade-side">
+        <div id="mark-side">
         <div class="card ann-form" id="ann-form" hidden>
           <h3>Đánh dấu lỗi</h3>
           <div class="quote-preview" id="ann-quote"></div>
@@ -1594,6 +1639,7 @@ async function viewGrade(ctx) {
           <div class="row between"><h3 style="margin:0">Lỗi đã đánh dấu (<span id="ann-count">0</span>)</h3>
             <button class="btn ghost small" id="ann-general">+ Nhận xét chung</button></div>
           <div id="errlist" style="margin-top:10px"></div>
+        </div>
         </div>
 
         <div class="card">
@@ -1718,6 +1764,70 @@ async function viewGrade(ctx) {
     renderAll();
   });
 
+  // ----- Chế độ chữa: dán từ Word / đánh dấu trên web
+  const setMode = (m) => {
+    document.querySelectorAll('#mode-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
+    document.getElementById('mode-paste').hidden = m !== 'paste';
+    document.getElementById('mode-mark').hidden = m !== 'mark';
+    document.getElementById('mark-side').hidden = m !== 'mark';
+  };
+  document.querySelectorAll('#mode-tabs button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  setMode(fbRows || !list.length ? 'paste' : 'mark');
+  const fbPreview = document.getElementById('fb-preview');
+  const pasteZone = document.getElementById('paste-zone');
+  const renderFb = () => {
+    fbPreview.innerHTML = fbRows ? feedbackHTML(fbRows) : '<div class="empty small">Chưa dán bài chữa.</div>';
+    const st = document.getElementById('fb-stats');
+    if (!fbRows) { st.textContent = ''; return; }
+    const c = { TA: 0, CC: 0, LR: 0, GRA: 0, GOOD: 0 };
+    let errs = 0; let linked = 0;
+    fbRows.forEach((r) => { (r.comments || []).forEach((x) => { if (c[x.tag] !== undefined) c[x.tag]++; }); (r.units || []).forEach((u) => { errs++; if (u.c !== null && u.c !== undefined && u.c >= 0) linked++; }); });
+    st.innerHTML = `✅ ${fbRows.filter((r) => r.section === undefined).length} đoạn · ghi chú: <b style="color:${FB_TAGS.TA.color}">TA ${c.TA}</b> · <b style="color:${FB_TAGS.CC.color}">CC ${c.CC}</b> · <b style="color:${FB_TAGS.LR.color}">LR ${c.LR}</b> · <b style="color:${FB_TAGS.GRA.color}">GRA ${c.GRA}</b> · <b style="color:${FB_TAGS.GOOD.color}">Tốt ${c.GOOD}</b> · ${linked}/${errs} chỗ sửa đã nối với ghi chú`;
+  };
+  wireFeedback(fbPreview);
+  renderFb();
+  pasteZone.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const html = e.clipboardData.getData('text/html');
+    const plain = e.clipboardData.getData('text/plain');
+    const rows = parsePastedFeedback(html, plain);
+    if (!rows.length) { toast('Không đọc được nội dung dán.', 'error'); return; }
+    if (!html.includes('<table') && !/<td/i.test(html)) toast('Không thấy bảng 2 cột, nên toàn bộ nội dung được coi là bài chữa (không có ghi chú).', 'warn', 6000);
+    fbRows = rows;
+    fbDirty = true;
+    pasteZone.innerHTML = '';
+    renderFb();
+    toast('Đã dán bài chữa. Bấm "Lưu tạm" hoặc "Hoàn thành & trả bài" để lưu.', 'ok', 4000);
+  });
+  pasteZone.addEventListener('input', () => { pasteZone.innerHTML = ''; });
+  document.getElementById('fb-clear').addEventListener('click', async () => {
+    if (!fbRows) return;
+    const yes = await confirmBox('Xoá bản dán?', '<p>Bài chữa đã dán sẽ bị xoá (sau khi bấm Lưu).</p>', 'Xoá', 'danger');
+    if (!yes) return;
+    fbRows = null; fbDirty = true; renderFb();
+  });
+  const saveFeedback = async () => {
+    if (!fbDirty) return true;
+    if (fbRows) {
+      if (list.length && !confirm('Các lỗi đã đánh dấu trên web của bài này sẽ được thay bằng các lỗi trong bản dán (để thống kê). Tiếp tục?')) return false;
+      const { error: e1 } = await sb.from('submission_feedback').upsert({ submission_id: id, rows: fbRows, updated_at: new Date().toISOString() });
+      if (e1) { toast(dbHint(e1), 'error', 9000); return false; }
+      await sb.from('annotations').delete().eq('submission_id', id);
+      const derived = deriveAnnotations(fbRows, id);
+      if (derived.length) {
+        const { data: ins, error: e2 } = await sb.from('annotations').insert(derived).select('*');
+        if (e2) { toast('Lưu thống kê lỗi lỗi: ' + e2.message, 'error', 8000); return false; }
+        list = ins || [];
+      } else list = [];
+      renderAll();
+    } else {
+      const { error: e3 } = await sb.from('submission_feedback').delete().eq('submission_id', id);
+      if (e3) { toast(dbHint(e3), 'error', 9000); return false; }
+    }
+    fbDirty = false;
+    return true;
+  };
+
   // Điểm
   const bandEls = ['TA', 'CC', 'LR', 'GRA'].map((c) => document.getElementById('band-' + c));
   const overallEl = document.getElementById('band-overall');
@@ -1737,6 +1847,7 @@ async function viewGrade(ctx) {
       teacher_comment: document.getElementById('comment').value,
     };
     if (finish) { upd.status = 'graded'; upd.graded_at = new Date().toISOString(); }
+    if (!(await saveFeedback())) return;
     const { error: err } = await sb.from('submissions').update(upd).eq('id', id);
     if (err) { toast('Không lưu được: ' + err.message, 'error'); return; }
     toast(finish ? '✅ Đã trả bài cho học sinh' : 'Đã lưu tạm', 'ok');

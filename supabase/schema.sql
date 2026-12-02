@@ -175,6 +175,13 @@ create table if not exists public.sentence_templates (
 alter table public.sentence_templates add column if not exists kind text not null default '';
 -- kind: intro, overview, start, rise, fall, stable, peak, trough, fluctuate, end, future, degree, time, connector
 
+-- ---------- 5e. BÀI CHỮA DÁN TỪ WORD --------------------------------
+create table if not exists public.submission_feedback (
+  submission_id bigint primary key references public.submissions (id) on delete cascade,
+  rows jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
 -- ---------- 6. QUYỀN TRUY CẬP ----------------------------------------
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
@@ -189,6 +196,7 @@ grant update (full_name, class_id) on public.profiles to authenticated;
 
 alter table public.app_settings   enable row level security;
 alter table public.class_prompts  enable row level security;
+alter table public.submission_feedback enable row level security;
 alter table public.sentence_templates enable row level security;
 alter table public.classes        enable row level security;
 alter table public.profiles       enable row level security;
@@ -211,6 +219,19 @@ drop policy if exists "settings_select" on public.app_settings;
 create policy "settings_select" on public.app_settings for select to authenticated using (true);
 drop policy if exists "settings_teacher_write" on public.app_settings;
 create policy "settings_teacher_write" on public.app_settings for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
+
+-- submission_feedback: học sinh chỉ thấy khi bài đã trả
+drop policy if exists "feedback_select" on public.submission_feedback;
+create policy "feedback_select" on public.submission_feedback for select to authenticated
+  using (
+    public.is_teacher()
+    or exists (select 1 from public.submissions s
+               where s.id = submission_feedback.submission_id
+                 and s.student_id = auth.uid() and s.status = 'graded')
+  );
+drop policy if exists "feedback_teacher_write" on public.submission_feedback;
+create policy "feedback_teacher_write" on public.submission_feedback for all to authenticated
   using (public.is_teacher()) with check (public.is_teacher());
 
 -- class_prompts

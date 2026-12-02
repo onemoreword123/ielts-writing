@@ -427,3 +427,36 @@ table.dt tr.avg td { font-style: italic; }
 .data-tables.interactive td.cell { cursor: pointer; transition: background .12s; }
 .data-tables.interactive td.cell:hover { background: #fff7ed; }
 table.dt td.cell.sel { background: #fde68a; outline: 2.5px solid #ea580c; outline-offset: -2px; }
+
+/* ---------- Bài chữa dán từ Word ---------- */
+.mode-tabs button { font-weight: 600; }
+.paste-zone {
+  min-height: 70px; border: 2px dashed #94a3b8; border-radius: 10px; padding: 14px; background: #f8fafc;
+  color: var(--muted); outline: none; cursor: text; margin-top: 10px;
+}
+.paste-zone:empty::before { content: attr(data-ph); color: #64748b; font-weight: 600; }
+.paste-zone:focus { border-color: var(--accent); background: #fff; }
+.fb { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+.fb-section { background: #eef0f3; font-weight: 800; padding: 8px 14px; letter-spacing: .3px; border-top: 1px solid var(--line); }
+.fb-section:first-child { border-top: none; }
+.fb-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 1px solid var(--line); }
+.fb-essay { padding: 12px 14px; font-family: var(--serif); font-size: 1.04rem; line-height: 1.75; border-right: 1px solid var(--line); }
+.fb-essay p, .fb-c p { margin: 0 0 6px; }
+.fb-essay s { text-decoration-thickness: 1.5px; color: #374151; }
+.fb-comments { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #fcfcfd; }
+.fb-c { font-size: .93rem; line-height: 1.55; padding: 8px 10px; border-radius: 8px; border-left: 4px solid var(--c); background: #fff; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.fb-c .fb-tag { display: inline-block; font-weight: 800; font-size: .78rem; color: #fff; background: var(--c); padding: 1px 7px; border-radius: 99px; margin-right: 4px; }
+.fb-c b, .fb-c strong { font-weight: 700; }
+.err { border-radius: 3px; padding: 1px 2px; cursor: pointer; transition: box-shadow .15s; }
+.err-TA { background: #fce7f3; box-shadow: inset 0 -2px 0 #db2777; }
+.err-CC { background: #f3e8ff; box-shadow: inset 0 -2px 0 #9333ea; }
+.err-LR { background: #dbeafe; box-shadow: inset 0 -2px 0 #2563eb; }
+.err-GRA { background: #ffedd5; box-shadow: inset 0 -2px 0 #ea580c; }
+.err-GOOD { background: #dcfce7; box-shadow: inset 0 -2px 0 #15803d; }
+.err-X, .err-NOTE { background: #f1f5f9; box-shadow: inset 0 -2px 0 #94a3b8; }
+.fb-legend { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; font-size: .85rem; }
+.fb-legend .err { font-weight: 700; cursor: default; padding: 1px 8px; }
+@keyframes fbflash { 0% { box-shadow: 0 0 0 0 rgba(234,88,12,.0); } 30% { box-shadow: 0 0 0 4px rgba(250,204,21,.9); } 100% { box-shadow: 0 0 0 0 rgba(250,204,21,0); } }
+.flash { animation: fbflash 1.4s ease-out; }
+.fb-c.flash { background: #fffbeb; }
+@media (max-width: 900px) { .fb-row { grid-template-columns: 1fr; } .fb-essay { border-right: none; border-bottom: 1px dashed var(--line); } }
