@@ -118,6 +118,7 @@ create table if not exists public.submissions (
 create index if not exists submissions_student_idx on public.submissions (student_id);
 create index if not exists submissions_status_idx on public.submissions (status);
 alter table public.prompts add column if not exists reading_links jsonb not null default '[]'::jsonb; -- [{title, url}]
+alter table public.prompts add column if not exists chart jsonb;   -- dữ liệu biểu đồ bấm được
 alter table public.submissions add column if not exists reading_opens int not null default 0;
 alter table public.submissions add column if not exists reading_sec int not null default 0;
 
@@ -171,6 +172,8 @@ create table if not exists public.sentence_templates (
   sort_order int not null default 0,
   created_at timestamptz not null default now()
 );
+alter table public.sentence_templates add column if not exists kind text not null default '';
+-- kind: intro, overview, start, rise, fall, stable, peak, trough, fluctuate, end, future, degree, time, connector
 
 -- ---------- 6. QUYỀN TRUY CẬP ----------------------------------------
 grant usage on schema public to authenticated;

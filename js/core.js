@@ -157,3 +157,122 @@ export function aggregateErrors(annotations) {
   const tags = Object.values(byTag).sort((a, b) => b.count - a.count);
   return { byCrit, tags, total: (annotations || []).length };
 }
+
+// =====================================================================
+//  BIỂU ĐỒ ĐƯỜNG (dynamic chart)
+// =====================================================================
+export const CHART_COLORS = ['#222222', '#2fae3a', '#e0303d', '#2563eb', '#9333ea', '#ea580c'];
+
+// Bước chia trục "đẹp" để có khoảng `target` vạch
+export function niceStep(range, target = 6) {
+  const raw = range / target;
+  const pow = 10 ** Math.floor(Math.log10(raw || 1));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * pow >= raw) return m * pow;
+  return 10 * pow;
+}
+
+// Đọc dữ liệu biểu đồ dạng chữ:
+//   Tiêu đề: ...
+//   Đơn vị: %
+//   USA | #222222 | 1940: 9, 1960: 10, 1980: 15
+export function parseChartText(text) {
+  const chart = { type: 'line', title: '', unit: '', series: [] };
+  const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit)\s*:\s*(.*)$/i);
+    if (meta) {
+      if (/^(tiêu đề|tieu de|title)$/i.test(meta[1])) chart.title = meta[2].trim();
+      else chart.unit = meta[2].trim();
+      continue;
+    }
+    const parts = line.split('|').map((x) => x.trim());
+    if (parts.length < 2) throw new Error(`Dòng không đúng định dạng: "${line}"`);
+    const name = parts[0];
+    const color = parts.length >= 3 && /^#?[0-9a-f]{3,8}$/i.test(parts[1]) ? (parts[1].startsWith('#') ? parts[1] : '#' + parts[1]) : '';
+    const dataPart = parts[parts.length - 1];
+    const points = dataPart.split(/[,;]/).map((x) => x.trim()).filter(Boolean).map((pair) => {
+      const m = pair.match(/^(-?\d+(?:\.\d+)?)\s*[:=]\s*(-?\d+(?:[.,]\d+)?)$/);
+      if (!m) throw new Error(`Không đọc được điểm "${pair}" của ${name}. Viết dạng năm: giá trị, vd 1940: 9`);
+      return [Number(m[1]), Number(m[2].replace(',', '.'))];
+    }).sort((a, b) => a[0] - b[0]);
+    if (points.length < 2) throw new Error(`${name} cần ít nhất 2 điểm.`);
+    chart.series.push({ name, color: color || CHART_COLORS[chart.series.length % CHART_COLORS.length], points });
+  }
+  if (!chart.series.length) throw new Error('Chưa có đường nào.');
+  return chart;
+}
+
+export function formatChartText(chart) {
+  if (!chart || !Array.isArray(chart.series)) return '';
+  const out = [];
+  if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
+  if (chart.unit) out.push(`Đơn vị: ${chart.unit}`);
+  chart.series.forEach((s) => out.push(`${s.name} | ${s.color} | ${s.points.map(([x, y]) => `${x}: ${y}`).join(', ')}`));
+  return out.join('\n');
+}
+
+export function chartBounds(chart) {
+  const xs = chart.series.flatMap((s) => s.points.map((p) => p[0]));
+  const ys = chart.series.flatMap((s) => s.points.map((p) => p[1]));
+  const xMin = Math.min(...xs);
+  const xMax = Math.max(...xs);
+  const rawMax = Math.max(...ys);
+  const rawMin = Math.min(0, ...ys);
+  const yStep = niceStep(rawMax - rawMin, 6);
+  const yMax = Math.ceil(rawMax / yStep) * yStep || yStep;
+  const yMin = Math.floor(rawMin / yStep) * yStep;
+  const xStep = niceStep(xMax - xMin, 5);
+  return { xMin, xMax, yMin, yMax, yStep, xStep };
+}
+
+// Phân loại từng đoạn & từng điểm
+//   segment.kind: rise | fall | stable ; degree: sharp | significant | moderate | slight
+//   point.kind: start | end | peak | trough | ''
+export function analyzeChart(chart) {
+  const { yMin, yMax } = chartBounds(chart);
+  const range = (yMax - yMin) || 1;
+  const segments = [];
+  const points = [];
+  chart.series.forEach((s, si) => {
+    s.points.forEach(([x, y], i) => {
+      const prev = s.points[i - 1];
+      const next = s.points[i + 1];
+      let kind = '';
+      if (!prev) kind = 'start';
+      else if (!next) kind = 'end';
+      else if (prev[1] < y && next[1] <= y && !(next[1] === y)) kind = 'peak';
+      else if (prev[1] < y && next[1] < y) kind = 'peak';
+      else if (prev[1] > y && next[1] >= y) kind = 'trough';
+      points.push({ series: si, index: i, x, y, kind });
+      if (next) {
+        const dy = next[1] - y;
+        const dx = (next[0] - x) || 1;
+        const mag = Math.abs(dy) / range;
+        const rate = mag / dx;
+        let kindS = dy > 0 ? 'rise' : 'fall';
+        let degree = 'slight';
+        if (mag <= 0.025) { kindS = 'stable'; degree = ''; }
+        else if (rate >= 0.05) degree = 'sharp';
+        else if (mag >= 0.2) degree = 'significant';
+        else if (mag >= 0.08) degree = 'moderate';
+        segments.push({ series: si, index: i, x1: x, y1: y, x2: next[0], y2: next[1], dy, kind: kindS, degree });
+      }
+    });
+  });
+  return { segments, points };
+}
+
+export const DEGREE_WORDS = {
+  rise: {
+    sharp: { vi: 'Tăng vọt', words: 'surge, soar, rocket, jump · sharply, dramatically, rapidly' },
+    significant: { vi: 'Tăng mạnh', words: 'rise / increase significantly, substantially · a significant rise' },
+    moderate: { vi: 'Tăng vừa', words: 'rise / grow steadily, moderately · a steady increase' },
+    slight: { vi: 'Tăng nhẹ', words: 'rise / increase slightly, gradually, marginally · a slight rise' },
+  },
+  fall: {
+    sharp: { vi: 'Giảm mạnh, đột ngột', words: 'plummet, plunge · fall sharply, dramatically · a sharp fall' },
+    significant: { vi: 'Giảm đáng kể', words: 'fall / decline significantly, substantially · a significant drop' },
+    moderate: { vi: 'Giảm vừa', words: 'fall / decrease steadily, moderately · a steady decline' },
+    slight: { vi: 'Giảm nhẹ', words: 'fall / dip slightly, gradually, marginally · a slight decrease' },
+  },
+};

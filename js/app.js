@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './c
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
+  chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS,
 } from './core.js';
 
 // =====================================================================
@@ -495,16 +496,138 @@ function saveDraft(key, d) {
 }
 
 // Hiển thị mẫu câu: [chỗ cần điền] được tô màu
+// =====================================================================
+//  BIỂU ĐỒ ĐƯỜNG BẤM ĐƯỢC
+// =====================================================================
+const KIND_LABELS = {
+  intro: 'Mở bài', overview: 'Overview', start: 'Điểm khởi đầu', rise: 'Tăng', fall: 'Giảm', stable: 'Ổn định',
+  peak: 'Đạt đỉnh', trough: 'Chạm đáy', fluctuate: 'Dao động', end: 'Điểm kết thúc', future: 'Số liệu dự đoán',
+  degree: 'Mức độ thay đổi', time: 'Mốc thời gian', connector: 'Từ nối',
+};
+const DYNAMIC_CATS = ['Line graph', 'Bar chart', 'Table', 'Mixed charts', 'Dynamic'];
+const NOW_YEAR = new Date().getFullYear();
+const hasChart = (p) => !!(p && p.chart && Array.isArray(p.chart.series) && p.chart.series.length);
+const fmtVal = (v, unit) => `${+Number(v).toFixed(2)}${unit === '%' ? '%' : unit ? ' ' + unit : ''}`;
+
+function chartSVG(chart, { interactive = false } = {}) {
+  const b = chartBounds(chart);
+  const { segments, points } = analyzeChart(chart);
+  const W = 640, H = 380, L = 46, R = 16, T = 44, B = 40;
+  const x = (v) => L + ((v - b.xMin) / ((b.xMax - b.xMin) || 1)) * (W - L - R);
+  const y = (v) => T + (1 - (v - b.yMin) / ((b.yMax - b.yMin) || 1)) * (H - T - B);
+  let g = `<text x="${L}" y="20" font-size="15" font-weight="700" fill="#1f2328">${esc(chart.title || '')}</text>`;
+  for (let v = b.yMin; v <= b.yMax + 1e-9; v += b.yStep) {
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e5e2db"/>`;
+    g += `<text x="${L - 7}" y="${y(v) + 4}" font-size="11.5" text-anchor="end" fill="#555">${+v.toFixed(2)}</text>`;
+  }
+  if (chart.unit) g += `<text x="${L - 7}" y="${T - 12}" font-size="12" text-anchor="end" font-weight="700" fill="#555">${esc(chart.unit)}</text>`;
+  const ticks = new Set([b.xMin, b.xMax]);
+  for (let v = Math.ceil(b.xMin / b.xStep) * b.xStep; v <= b.xMax; v += b.xStep) ticks.add(v);
+  [...ticks].sort((a, c) => a - c).forEach((v, i, arr) => {
+    if (i > 0 && x(v) - x(arr[i - 1]) < 28) return;
+    g += `<text x="${x(v)}" y="${H - B + 18}" font-size="11.5" text-anchor="middle" fill="#555">${v}</text>`;
+  });
+  g += `<line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" stroke="#888"/><line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="#888"/>`;
+  if (NOW_YEAR > b.xMin && NOW_YEAR < b.xMax) {
+    g += `<rect x="${x(NOW_YEAR)}" y="${T}" width="${x(b.xMax) - x(NOW_YEAR)}" height="${H - B - T}" fill="#fff7ed" opacity=".55"/>`;
+    g += `<line x1="${x(NOW_YEAR)}" x2="${x(NOW_YEAR)}" y1="${T}" y2="${H - B}" stroke="#f59e0b" stroke-dasharray="4 4"/>`;
+    g += `<text x="${x(NOW_YEAR) + 5}" y="${T + 13}" font-size="10.5" fill="#b45309">dự đoán →</text>`;
+  }
+  segments.forEach((sg, i) => {
+    const c = chart.series[sg.series].color;
+    g += `<line class="seg" data-seg="${i}" x1="${x(sg.x1)}" y1="${y(sg.y1)}" x2="${x(sg.x2)}" y2="${y(sg.y2)}" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`;
+  });
+  points.forEach((pt, i) => {
+    const c = chart.series[pt.series].color;
+    g += `<circle class="pt" data-pt="${i}" cx="${x(pt.x)}" cy="${y(pt.y)}" r="${interactive ? 4 : 2.5}" fill="#fff" stroke="${c}" stroke-width="2"><title>${esc(chart.series[pt.series].name)} · ${pt.x}: ${fmtVal(pt.y, chart.unit)}</title></circle>`;
+  });
+  if (interactive) {
+    segments.forEach((sg, i) => {
+      g += `<line class="seg-hit" data-seg="${i}" x1="${x(sg.x1)}" y1="${y(sg.y1)}" x2="${x(sg.x2)}" y2="${y(sg.y2)}" stroke="transparent" stroke-width="16"><title>Bấm để xem mẫu câu</title></line>`;
+    });
+    points.forEach((pt, i) => {
+      g += `<circle class="pt-hit" data-pt="${i}" cx="${x(pt.x)}" cy="${y(pt.y)}" r="10" fill="transparent"><title>${esc(chart.series[pt.series].name)} · ${pt.x}: ${fmtVal(pt.y, chart.unit)}</title></circle>`;
+    });
+  }
+  const legend = `<div class="chart-legend">${chart.series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+  return `<svg class="chart line-chart ${interactive ? 'interactive' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(chart.title || 'Biểu đồ')}">${g}</svg>${legend}`;
+}
+
+function promptVisualHTML(p) {
+  if (hasChart(p)) {
+    return `<div class="chart-box">${chartSVG(p.chart)}</div>${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" src="${esc(p.image_url)}" alt=""></details>` : ''}`;
+  }
+  return p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="">` : '';
+}
+
+function chartPanelHTML(chart, sel, tplByKind) {
+  const { segments, points } = analyzeChart(chart);
+  const unit = chart.unit || '';
+  const tpl = (k) => (tplByKind[k] ? `<div class="tpl-lines">${templateLinesHTML(tplByKind[k].content)}</div>` : `<p class="small muted">Chưa có mẫu câu "${KIND_LABELS[k] || k}". Giáo viên có thể thêm ở trang Mẫu câu.</p>`);
+  const futureBox = () => `<div class="future-box"><strong>⚠️ Đây là số liệu dự đoán</strong>${tpl('future')}</div>`;
+  if (sel.type === 'seg') {
+    const sg = segments[sel.i];
+    const name = chart.series[sg.series].name;
+    const arrow = { rise: '↑', fall: '↓', stable: '→' }[sg.kind];
+    const deg = DEGREE_WORDS[sg.kind]?.[sg.degree];
+    const diff = +(sg.y2 - sg.y1).toFixed(2);
+    return `
+      <div class="panel-head"><span class="trend-badge ${sg.kind}">${arrow} ${deg ? deg.vi : KIND_LABELS[sg.kind]}</span>
+        <strong>${esc(name)}</strong> <span class="muted">${sg.x1} → ${sg.x2}</span></div>
+      <div class="data-chips"><span>${sg.x1}: <b>${fmtVal(sg.y1, unit)}</b></span><span>${sg.x2}: <b>${fmtVal(sg.y2, unit)}</b></span>
+        <span>Thay đổi: <b>${diff > 0 ? '+' : ''}${diff}${unit === '%' ? ' điểm %' : unit ? ' ' + esc(unit) : ''}</b></span></div>
+      ${deg ? `<div class="degree-hint">Từ gợi ý cho mức độ này: <b>${esc(deg.words)}</b></div>` : ''}
+      ${sg.x2 > NOW_YEAR ? futureBox() : ''}
+      ${tpl(sg.kind)}`;
+  }
+  const pt = points[sel.i];
+  const name = chart.series[pt.series].name;
+  const k = pt.kind || '';
+  return `
+    <div class="panel-head"><span class="trend-badge ${k || 'none'}">${k ? KIND_LABELS[k] : 'Điểm số liệu'}</span>
+      <strong>${esc(name)}</strong> <span class="muted">${pt.x}: <b>${fmtVal(pt.y, unit)}</b></span></div>
+    ${k ? '' : '<p class="small muted">Điểm này nằm giữa xu hướng. Bấm vào đoạn đường hai bên để xem mẫu câu tăng / giảm / ổn định.</p>'}
+    ${pt.x > NOW_YEAR ? futureBox() : ''}
+    ${k ? tpl(k) : ''}`;
+}
+
+function bindChart(box, chart, tplByKind) {
+  const panel = box.querySelector('.chart-panel');
+  const svg = box.querySelector('svg.interactive');
+  if (!svg || !panel) return;
+  svg.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-seg],[data-pt]');
+    if (!t) return;
+    const sel = t.dataset.seg !== undefined ? { type: 'seg', i: Number(t.dataset.seg) } : { type: 'pt', i: Number(t.dataset.pt) };
+    svg.querySelectorAll('.sel').forEach((el) => el.classList.remove('sel'));
+    svg.querySelectorAll(sel.type === 'seg' ? `.seg[data-seg="${sel.i}"]` : `.pt[data-pt="${sel.i}"]`).forEach((el) => el.classList.add('sel'));
+    panel.innerHTML = chartPanelHTML(chart, sel, tplByKind);
+    panel.classList.add('active');
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+  box.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.kind;
+    modal({ title: `📈 ${KIND_LABELS[k] || k}`, wide: true, body: tplByKind[k] ? `<div class="tpl-lines">${templateLinesHTML(tplByKind[k].content)}</div>` : '<div class="empty">Chưa có mẫu câu.</div>' });
+  }));
+}
+
+const phHTML = (t) => esc(t).replace(/\[([^\]]+)\]/g, '<span class="ph">[$1]</span>');
+// Quy ước khi soạn mẫu câu:  ## tiêu đề nhỏ · VD: ví dụ · TỪ: từ1, từ2 · MẸO: mẹo · còn lại = mẫu câu
 function templateLinesHTML(content) {
-  return (content || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) =>
-    `<li>${esc(l).replace(/\[([^\]]+)\]/g, '<span class="ph">[$1]</span>')}</li>`).join('');
+  return (content || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    if (l.startsWith('##')) return `<div class="tpl-sub">${esc(l.replace(/^#+\s*/, ''))}</div>`;
+    if (/^VD\s*:/i.test(l)) return `<div class="tpl-ex">${esc(l.replace(/^VD\s*:\s*/i, ''))}</div>`;
+    if (/^TỪ\s*:/i.test(l)) return `<div class="vocab-chips small-chips">${l.replace(/^TỪ\s*:\s*/i, '').split(/\s*,\s*(?![^()]*\))/).filter(Boolean).map((w) => `<span class="vocab-chip">${phHTML(w)}</span>`).join('')}</div>`;
+    if (/^MẸO\s*:/i.test(l)) return `<div class="tpl-tip">💡 ${phHTML(l.replace(/^MẸO\s*:\s*/i, ''))}</div>`;
+    return `<div class="tpl-pat">${phHTML(l)}</div>`;
+  }).join('');
 }
 function templatesHTML(list) {
   if (!list.length) return '<div class="empty">Chưa có mẫu câu cho dạng bài này.</div>';
   return list.map((t) => `
     <div class="tpl-section">
       <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}</div>
-      <ul class="tpl-lines">${templateLinesHTML(t.content)}</ul>
+      <div class="tpl-lines">${templateLinesHTML(t.content)}</div>
     </div>`).join('');
 }
 function vocabChipsHTML(text) {
@@ -544,7 +667,11 @@ async function viewWrite(ctx) {
   if (!ctx.alive()) return;
   let pasteUntil = pasteRes.until;
   const pasteAllowed = () => pasteUntil > Date.now();
-  const templates = (tplRes.data || []).filter((t) => !t.category || t.category === p.category);
+  const isDynamic = hasChart(p) || DYNAMIC_CATS.includes(p.category);
+  const templates = (tplRes.data || []).filter((t) => !t.category || t.category === p.category || (isDynamic && t.category === 'Dynamic'));
+  const tplByKind = {};
+  templates.forEach((t) => { if (t.kind && !tplByKind[t.kind]) tplByKind[t.kind] = t; });
+  const hasFuture = hasChart(p) && p.chart.series.some((s) => s.points.some((pt) => pt[0] > NOW_YEAR));
 
   const key = `iwl-draft:${state.user.id}:${promptId}:${rev || 0}`;
   const existing = loadDraft(key);
@@ -575,7 +702,18 @@ async function viewWrite(ctx) {
         </div>
         <h2>${esc(p.title)}</h2>
         <div class="prompt-text">${esc(p.prompt)}</div>
-        ${p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">` : ''}
+        ${hasChart(p) ? `
+          <div class="chart-box" id="chart-box">
+            ${chartSVG(p.chart, { interactive: true })}
+            <div class="chart-help-chips">
+              <span class="small muted">Mẫu câu:</span>
+              ${['intro', 'overview', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])].filter((k) => tplByKind[k])
+                .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
+            </div>
+            <div class="chart-panel">👆 <strong>Bấm vào một đoạn đường</strong> trên biểu đồ để xem mẫu câu phù hợp (tăng, giảm, ổn định) kèm số liệu. <strong>Bấm vào một điểm</strong> để xem mẫu câu đạt đỉnh, chạm đáy, điểm đầu và điểm cuối.</div>
+          </div>
+          ${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" src="${esc(p.image_url)}" alt=""></details>` : ''}`
+          : p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">` : ''}
         ${readingLinksHTML(p.reading_links)}
         <hr style="border:none;border-top:1px solid var(--line);margin:18px 0">
         <h3>Bí ý tưởng?</h3>
@@ -631,6 +769,10 @@ async function viewWrite(ctx) {
   let started = false;
   let warned5 = d.elapsed >= limit - 300;
   let warned0 = d.elapsed >= limit;
+
+  // ----- Biểu đồ bấm được
+  const chartBox = document.getElementById('chart-box');
+  if (chartBox) bindChart(chartBox, p.chart, tplByKind);
 
   // ----- Mẫu câu
   document.getElementById('open-tpl').addEventListener('click', () => {
@@ -938,7 +1080,7 @@ async function viewResult(ctx) {
     <details class="card" style="margin-top:16px">
       <summary><strong>Đề bài</strong></summary>
       <div class="prompt-text" style="margin-top:10px">${esc(p.prompt || '')}</div>
-      ${p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="">` : ''}
+      ${promptVisualHTML(p)}
     </details>
 
     <div class="grade-layout" style="margin-top:16px">
@@ -1220,7 +1362,7 @@ async function viewGrade(ctx) {
       <div>
         <details class="card"><summary><strong>Đề bài</strong></summary>
           <div class="prompt-text" style="margin-top:10px">${esc(p.prompt || '')}</div>
-          ${p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="">` : ''}
+          ${promptVisualHTML(p)}
         </details>
         <div class="info-box" style="margin:14px 0 10px">🖱️ <strong>Bôi đen</strong> một từ/câu trong bài để đánh dấu lỗi. Bấm vào chỗ đã tô màu để xem lỗi.</div>
         <div class="essay-view selectable" id="essay"></div>
@@ -1511,6 +1653,17 @@ async function viewPromptEdit(ctx) {
         <input type="file" id="img-file" accept="image/*" hidden><button type="button" class="btn ghost" id="img-btn">Tải ảnh lên</button></div>
         <img id="img-prev" class="prompt-img" style="max-height:260px" ${p.image_url ? `src="${esc(p.image_url)}"` : 'hidden'}></div>
 
+      <details class="field" ${hasChart(p) ? 'open' : ''}>
+        <summary><strong>📈 Biểu đồ bấm được (cho Line graph)</strong> <span class="small muted">: học sinh bấm vào đoạn tăng / giảm để xem mẫu câu</span></summary>
+        <p class="small muted" style="margin:8px 0">Mỗi dòng một đường: <code>Tên | màu | năm: giá trị, năm: giá trị, …</code> (màu có thể bỏ trống). Để trống cả ô nếu không dùng. Có biểu đồ thì học sinh thấy biểu đồ này thay cho ảnh.</p>
+        <textarea name="chart_text" id="chart-text" rows="6" style="font-family:monospace;font-size:.85rem" placeholder="Tiêu đề: Proportion of Population aged 65 years and over
+Đơn vị: %
+USA | #222222 | 1940: 9, 1960: 10, 1980: 15, 2000: 14
+Sweden | #2fae3a | 1940: 7, 1960: 9, 1980: 14, 1993: 13">${esc(formatChartText(p.chart))}</textarea>
+        <div id="chart-err" class="small" style="color:var(--danger);margin-top:4px"></div>
+        <div id="chart-prev" class="chart-box" style="margin-top:8px"></div>
+      </details>
+
       <h3 style="margin-top:20px">Mở cho lớp</h3>
       ${classes.length ? `<div class="class-checks">${classes.map((c) => `<label class="class-check"><input type="checkbox" name="open_class" value="${c.id}" ${openSet.has(c.id) ? 'checked' : ''}> <strong>${esc(c.code)}</strong> <span class="muted">${esc(c.level)}</span></label>`).join('')}</div>`
         : '<p class="small muted">Chưa có lớp nào. Tạo lớp ở trang <a href="#/t/students">Lớp học</a>.</p>'}
@@ -1535,6 +1688,15 @@ async function viewPromptEdit(ctx) {
     document.getElementById('cats').innerHTML = cats[form.task_type.value].map((c) => `<option value="${c}">`).join('');
   };
   setCats();
+  const chartText = document.getElementById('chart-text');
+  const renderChartPrev = () => {
+    const err = document.getElementById('chart-err');
+    const prevBox = document.getElementById('chart-prev');
+    if (!chartText.value.trim()) { err.textContent = ''; prevBox.innerHTML = ''; return; }
+    try { prevBox.innerHTML = chartSVG(parseChartText(chartText.value)); err.textContent = ''; } catch (e2) { err.textContent = '⚠️ ' + e2.message; }
+  };
+  chartText.addEventListener('input', renderChartPrev);
+  renderChartPrev();
   const readingRows = document.getElementById('reading-rows');
   const addReadingRow = (r = { title: '', url: '' }) => {
     const div = document.createElement('div');
@@ -1573,7 +1735,12 @@ async function viewPromptEdit(ctx) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(form);
+    let chart = null;
+    if (String(f.get('chart_text') || '').trim()) {
+      try { chart = parseChartText(f.get('chart_text')); } catch (e3) { toast('Dữ liệu biểu đồ chưa đúng: ' + e3.message, 'error', 8000); return; }
+    }
     const row = {
+      chart,
       task_type: f.get('task_type'), category: String(f.get('category')).trim(), title: String(f.get('title')).trim(),
       prompt: String(f.get('prompt')).trim(), image_url: String(f.get('image_url')).trim() || null,
       time_limit_min: Number(f.get('time_limit_min')) || 40, min_words: Number(f.get('min_words')) || 0,
@@ -1772,7 +1939,7 @@ async function previewPrompt(id) {
       <div class="row" style="gap:6px;margin-bottom:8px"><span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>
         ${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}<span class="small muted">${p.time_limit_min} phút · ${p.min_words} từ</span></div>
       <div class="prompt-text">${esc(p.prompt)}</div>
-      ${p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="">` : ''}
+      ${promptVisualHTML(p)}
       ${readingLinksHTML(p.reading_links)}
       <div class="stack" style="margin-top:14px">
         ${hint('Gợi ý 1: Câu hỏi gợi mở', 'q', p.hint_questions)}
@@ -2113,7 +2280,7 @@ async function viewClassStats(ctx) {
 //  MẪU CÂU (học sinh xem; giáo viên soạn)
 // =====================================================================
 const PROMPT_CATS = {
-  task1: ['Line graph', 'Bar chart', 'Pie chart', 'Table', 'Mixed charts', 'Map', 'Process'],
+  task1: ['Dynamic', 'Line graph', 'Bar chart', 'Pie chart', 'Table', 'Mixed charts', 'Map', 'Process'],
   task2: ['Opinion', 'Discussion', 'Advantages & Disadvantages', 'Problem & Solution', 'Two-part question'],
 };
 
@@ -2135,11 +2302,11 @@ async function viewTemplates(ctx) {
   const sectionHTML = (t) => `
     <div class="tpl-section">
       <div class="row between">
-        <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}</div>
+        <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}${t.kind ? ` <span class="badge kind-badge" title="Hiện khi học sinh bấm vào biểu đồ / nút gợi ý">📈 ${esc(KIND_LABELS[t.kind] || t.kind)}</span>` : ''}</div>
         ${isT ? `<div class="row" style="gap:4px"><button class="btn ghost small" data-edit="${t.id}">Sửa</button>
           <button class="btn ghost small" data-del="${t.id}" style="color:var(--danger);border-color:var(--danger)">Xoá</button></div>` : ''}
       </div>
-      <ul class="tpl-lines">${templateLinesHTML(t.content)}</ul>
+      <div class="tpl-lines">${templateLinesHTML(t.content)}</div>
     </div>`;
 
   $app.innerHTML = `
@@ -2164,7 +2331,7 @@ async function viewTemplates(ctx) {
   if (!isT) return;
 
   const form = async (init) => {
-    const v = { task_type: task, category: cat, section: '', content: '', sort_order: 100, ...init };
+    const v = { task_type: task, category: cat, section: '', content: '', sort_order: 100, kind: '', ...init };
     const ok = await modal({
       title: init.id ? 'Sửa mục mẫu câu' : 'Thêm mục mẫu câu',
       wide: true,
@@ -2176,10 +2343,17 @@ async function viewTemplates(ctx) {
           <div class="field"><label>Dạng bài</label><select id="t-cat"></select></div>
           <div class="field"><label>Thứ tự (số nhỏ hiện trước)</label><input type="number" id="t-order" value="${Number(v.sort_order) || 0}"></div>
         </div>
-        <div class="field"><label>Tên mục</label><input type="text" id="t-section" value="${esc(v.section)}" placeholder="vd: Mở bài, Câu chủ đề, Đưa ví dụ, Kết bài…"></div>
+        <div class="grid cols-2">
+          <div class="field"><label>Tên mục</label><input type="text" id="t-section" value="${esc(v.section)}" placeholder="vd: Mở bài, Câu chủ đề, Đưa ví dụ, Kết bài…"></div>
+          <div class="field"><label>Loại (cho biểu đồ bấm được)</label><select id="t-kind">
+            <option value="">Không (mẫu câu thường)</option>
+            ${Object.entries(KIND_LABELS).map(([k, l]) => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${l}</option>`).join('')}
+          </select><div class="hint">Vd chọn "Tăng" thì mẫu này hiện khi học sinh bấm vào đoạn đang tăng.</div></div>
+        </div>
         <div class="field"><label>Mẫu câu (mỗi dòng một câu)</label>
           <textarea id="t-content" rows="9" placeholder="It is often argued that [viết lại ý của đề].&#10;In recent years, [chủ đề] has become…">${esc(v.content)}</textarea>
-          <div class="hint">Đặt phần học sinh cần tự điền trong ngoặc vuông, vd: <code>[lý do]</code>. Phần đó sẽ được tô màu.</div></div>`,
+          <div class="hint">Phần cần tự điền đặt trong ngoặc vuông, vd <code>[lý do]</code>, sẽ được tô màu. Đầu dòng có thể dùng:
+            <code>## Tiêu đề nhỏ</code> · <code>VD: câu ví dụ</code> · <code>TỪ: từ 1, từ 2</code> (hiện thành thẻ từ) · <code>MẸO: lưu ý</code>.</div></div>`,
       actions: [{ label: 'Huỷ', value: false, cls: 'ghost' }, { label: 'Lưu', value: true }],
       onMount: (root) => {
         const taskSel = root.querySelector('#t-task');
@@ -2194,6 +2368,7 @@ async function viewTemplates(ctx) {
           v.task_type = taskSel.value; v.category = catSel.value;
           v.sort_order = Number(root.querySelector('#t-order').value) || 0;
           v.section = root.querySelector('#t-section').value.trim();
+          v.kind = root.querySelector('#t-kind').value;
           v.content = root.querySelector('#t-content').value;
         };
         root.addEventListener('input', sync);
@@ -2203,7 +2378,7 @@ async function viewTemplates(ctx) {
     });
     if (!ok) return;
     if (!v.section) { toast('Hãy nhập tên mục.', 'warn'); return; }
-    const row = { task_type: v.task_type, category: v.category, section: v.section, content: v.content, sort_order: v.sort_order };
+    const row = { task_type: v.task_type, category: v.category, section: v.section, content: v.content, sort_order: v.sort_order, kind: v.kind };
     const { error: err } = init.id
       ? await sb.from('sentence_templates').update(row).eq('id', init.id)
       : await sb.from('sentence_templates').insert(row);

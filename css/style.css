@@ -360,3 +360,39 @@ textarea.essay:disabled { background: #fbfaf7; }
 .class-checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .class-check { display: inline-flex; gap: 6px; align-items: center; font-weight: 500; padding: 7px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; margin: 0; }
 @media (max-width: 900px) { .reading-row { grid-template-columns: 1fr; } }
+
+/* ---------- Biểu đồ bấm được ---------- */
+.chart-box { margin-top: 12px; }
+.line-chart { background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.line-chart .seg { transition: stroke-width .12s; }
+.line-chart.interactive .seg-hit, .line-chart.interactive .pt-hit { cursor: pointer; }
+.line-chart.interactive .seg-hit:hover { stroke: rgba(30,58,95,.12); }
+.line-chart .seg.sel { stroke-width: 7; }
+.line-chart .pt.sel { r: 7; stroke-width: 3; }
+.chart-legend { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 6px; font-weight: 700; font-size: .88rem; }
+.chart-legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.chart-help-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.chip-btn { font: inherit; font-size: .82rem; font-weight: 600; padding: 4px 11px; border-radius: 99px; border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; cursor: pointer; }
+.chip-btn:hover { background: #e0e7ff; }
+.chart-panel { margin-top: 10px; padding: 12px 14px; border-radius: 10px; border: 1px dashed #a5b4fc; background: #f8faff; font-size: .9rem; }
+.chart-panel.active { border-style: solid; background: #fff; box-shadow: var(--shadow); }
+.panel-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 1rem; }
+.trend-badge { padding: 3px 10px; border-radius: 99px; font-weight: 700; font-size: .85rem; color: #fff; background: #6b7280; }
+.trend-badge.rise { background: #16a34a; } .trend-badge.fall { background: #dc2626; } .trend-badge.stable { background: #6b7280; }
+.trend-badge.peak { background: #7c3aed; } .trend-badge.trough { background: #0369a1; } .trend-badge.start, .trend-badge.end { background: #1e3a5f; }
+.data-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.data-chips span { background: #f3f4f6; border-radius: 6px; padding: 3px 8px; font-size: .85rem; }
+.degree-hint { font-size: .86rem; background: #fefce8; border: 1px solid #fde68a; border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
+.future-box { background: #fff7ed; border: 1px solid #fdba74; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+
+/* ---------- Mẫu câu: định dạng dòng ---------- */
+.tpl-lines { margin-top: 6px; }
+.tpl-sub { font-weight: 700; color: #374151; font-size: .86rem; text-transform: uppercase; letter-spacing: .3px; margin: 12px 0 4px; }
+.tpl-pat { font-family: var(--serif); font-size: 1.02rem; line-height: 1.6; padding: 3px 0 3px 14px; position: relative; }
+.tpl-pat::before { content: '•'; position: absolute; left: 2px; color: var(--accent); }
+.tpl-ex { font-family: var(--serif); font-style: italic; color: #4b5563; font-size: .96rem; padding: 2px 0 2px 14px; border-left: 3px solid #d1d5db; margin: 3px 0 3px 4px; }
+.tpl-ex::before { content: 'VD: '; font-style: normal; font-weight: 700; color: #6b7280; font-family: var(--sans); font-size: .8rem; }
+.tpl-tip { background: #fffbeb; border-radius: 6px; padding: 5px 9px; font-size: .88rem; margin: 4px 0; }
+.small-chips { margin: 4px 0; gap: 6px; }
+.small-chips .vocab-chip { font-size: .86rem; padding: 3px 9px; border-width: 1px; font-weight: 600; }
+.kind-badge { background: #eef2ff; color: #3730a3; }
