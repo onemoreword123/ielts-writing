@@ -388,11 +388,17 @@ textarea.essay:disabled { background: #fbfaf7; }
 /* ---------- Mẫu câu: định dạng dòng ---------- */
 .tpl-lines { margin-top: 6px; }
 .tpl-sub { font-weight: 700; color: #374151; font-size: .86rem; text-transform: uppercase; letter-spacing: .3px; margin: 12px 0 4px; }
-.tpl-pat { font-family: var(--serif); font-size: 1.02rem; line-height: 1.6; padding: 3px 0 3px 14px; position: relative; }
+.tpl-pat { font-family: var(--serif); font-size: 1.04rem; line-height: 1.6; padding: 3px 0 3px 14px; position: relative; font-weight: 700; color: #1e293b; }
 .tpl-pat::before { content: '•'; position: absolute; left: 2px; color: var(--accent); }
-.tpl-ex { font-family: var(--serif); font-style: italic; color: #4b5563; font-size: .96rem; padding: 2px 0 2px 14px; border-left: 3px solid #d1d5db; margin: 3px 0 3px 4px; }
+.tpl-ex { font-family: var(--serif); font-style: italic; color: #111; font-size: .98rem; padding: 2px 0 2px 14px; border-left: 3px solid #d1d5db; margin: 3px 0 3px 4px; }
 .tpl-ex::before { content: 'VD: '; font-style: normal; font-weight: 700; color: #6b7280; font-family: var(--sans); font-size: .8rem; }
 .tpl-tip { background: #fffbeb; border-radius: 6px; padding: 5px 9px; font-size: .88rem; margin: 4px 0; }
 .small-chips { margin: 4px 0; gap: 6px; }
 .small-chips .vocab-chip { font-size: .86rem; padding: 3px 9px; border-width: 1px; font-weight: 600; }
 .kind-badge { background: #eef2ff; color: #3730a3; }
+
+.t-num { color: #dc2626; font-weight: 700; }
+.t-year { color: #16a34a; font-weight: 700; }
+.tpl-label { font-weight: 700; color: #475569; font-size: .88rem; margin: 10px 0 2px; }
+.tpl-desc { color: #6b7280; font-size: .88rem; margin: 0 0 4px; }
+.tpl-pat .ph, .tpl-label .ph { font-style: normal; }

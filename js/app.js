@@ -502,7 +502,7 @@ function saveDraft(key, d) {
 const KIND_LABELS = {
   intro: 'Mở bài', overview: 'Overview', start: 'Điểm khởi đầu', rise: 'Tăng', fall: 'Giảm', stable: 'Ổn định',
   peak: 'Đạt đỉnh', trough: 'Chạm đáy', fluctuate: 'Dao động', end: 'Điểm kết thúc', future: 'Số liệu dự đoán',
-  degree: 'Mức độ thay đổi', time: 'Mốc thời gian', connector: 'Từ nối',
+  degree: 'Mức độ thay đổi', time: 'Mốc thời gian', connector: 'Từ nối', phases: 'Hai giai đoạn & bước ngoặt',
 };
 const DYNAMIC_CATS = ['Line graph', 'Bar chart', 'Table', 'Mixed charts', 'Dynamic'];
 const NOW_YEAR = new Date().getFullYear();
@@ -612,14 +612,37 @@ function bindChart(box, chart, tplByKind) {
 }
 
 const phHTML = (t) => esc(t).replace(/\[([^\]]+)\]/g, '<span class="ph">[$1]</span>');
-// Quy ước khi soạn mẫu câu:  ## tiêu đề nhỏ · VD: ví dụ · TỪ: từ1, từ2 · MẸO: mẹo · còn lại = mẫu câu
+// Tô màu trong mẫu câu: năm → xanh lá; số (X, Y, Z, 50, 40%, $10…) → đỏ; [chỗ cần điền] khác → cam
+const TOKEN_RE = /(\[(?:year|years|năm)\])|(\b(?:1[6-9]\d{2}|20\d{2})s?\b)|(\[(?:X|Y|Z|số)[^\]]*\]|\b[XYZ](?:\s+units)?\b|\$?\d[\d,]*(?:\.\d+)?(?:\s?%|\s(?:million|billion|thousand|percentage points?|kWh|tonnes))?)|(\[[^\]]+\])/g;
+function colorize(text) {
+  let out = '';
+  let last = 0;
+  String(text).replace(TOKEN_RE, (m, yrPh, yr, num, ph, idx) => {
+    out += esc(text.slice(last, idx));
+    if (yrPh || yr) out += `<span class="t-year">${esc(m)}</span>`;
+    else if (num) {
+      const core = m.replace(/\s+$/, '');
+      out += `<span class="t-num">${esc(core)}</span>${esc(m.slice(core.length))}`;
+    } else out += `<span class="ph">${esc(m)}</span>`;
+    last = idx + m.length;
+    return m;
+  });
+  return out + esc(text.slice(last));
+}
+// Quy ước khi soạn mẫu câu:
+//   ## tiêu đề · ### nhãn cấu trúc · > ghi chú · VD: ví dụ · TỪ: từ1, từ2 · MẸO: lưu ý · còn lại = cấu trúc
 function templateLinesHTML(content) {
   return (content || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    if (l.startsWith('###')) {
+      const [, pre = '', rest = ''] = l.replace(/^#+\s*/, '').match(/^((?:Cấu trúc|Cách|Structure)\s*\d*\s*:?\s*)?(.*)$/i) || [];
+      return `<div class="tpl-label">${esc(pre)}${colorize(rest)}</div>`;
+    }
     if (l.startsWith('##')) return `<div class="tpl-sub">${esc(l.replace(/^#+\s*/, ''))}</div>`;
-    if (/^VD\s*:/i.test(l)) return `<div class="tpl-ex">${esc(l.replace(/^VD\s*:\s*/i, ''))}</div>`;
+    if (l.startsWith('>')) return `<div class="tpl-desc">${esc(l.replace(/^>\s*/, ''))}</div>`;
+    if (/^VD\s*:/i.test(l)) return `<div class="tpl-ex">${colorize(l.replace(/^VD\s*:\s*/i, ''))}</div>`;
     if (/^TỪ\s*:/i.test(l)) return `<div class="vocab-chips small-chips">${l.replace(/^TỪ\s*:\s*/i, '').split(/\s*,\s*(?![^()]*\))/).filter(Boolean).map((w) => `<span class="vocab-chip">${phHTML(w)}</span>`).join('')}</div>`;
-    if (/^MẸO\s*:/i.test(l)) return `<div class="tpl-tip">💡 ${phHTML(l.replace(/^MẸO\s*:\s*/i, ''))}</div>`;
-    return `<div class="tpl-pat">${phHTML(l)}</div>`;
+    if (/^MẸO\s*:/i.test(l)) return `<div class="tpl-tip">💡 ${colorize(l.replace(/^MẸO\s*:\s*/i, ''))}</div>`;
+    return `<div class="tpl-pat">${colorize(l)}</div>`;
   }).join('');
 }
 function templatesHTML(list) {
@@ -707,7 +730,7 @@ async function viewWrite(ctx) {
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
-              ${['intro', 'overview', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])].filter((k) => tplByKind[k])
+              ${['intro', 'overview', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])].filter((k) => tplByKind[k])
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">👆 <strong>Bấm vào một đoạn đường</strong> trên biểu đồ để xem mẫu câu phù hợp (tăng, giảm, ổn định) kèm số liệu. <strong>Bấm vào một điểm</strong> để xem mẫu câu đạt đỉnh, chạm đáy, điểm đầu và điểm cuối.</div>
@@ -2353,7 +2376,7 @@ async function viewTemplates(ctx) {
         <div class="field"><label>Mẫu câu (mỗi dòng một câu)</label>
           <textarea id="t-content" rows="9" placeholder="It is often argued that [viết lại ý của đề].&#10;In recent years, [chủ đề] has become…">${esc(v.content)}</textarea>
           <div class="hint">Phần cần tự điền đặt trong ngoặc vuông, vd <code>[lý do]</code>, sẽ được tô màu. Đầu dòng có thể dùng:
-            <code>## Tiêu đề nhỏ</code> · <code>VD: câu ví dụ</code> · <code>TỪ: từ 1, từ 2</code> (hiện thành thẻ từ) · <code>MẸO: lưu ý</code>.</div></div>`,
+            <code>## Tiêu đề</code> · <code>### Cấu trúc 1: …</code> (nhãn) · <code>&gt; ghi chú</code> · <code>VD: câu ví dụ</code> · <code>TỪ: từ 1, từ 2</code> (thẻ từ) · <code>MẸO: lưu ý</code>. Dòng còn lại là cấu trúc (in đậm). Số (X, Y, Z, 50, 40%) tự tô đỏ, năm ([year], 2010) tự tô xanh lá.</div></div>`,
       actions: [{ label: 'Huỷ', value: false, cls: 'ghost' }, { label: 'Lưu', value: true }],
       onMount: (root) => {
         const taskSel = root.querySelector('#t-task');
