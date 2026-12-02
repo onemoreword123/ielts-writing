@@ -176,8 +176,9 @@ export function niceStep(range, target = 6) {
 //   Đơn vị: %
 //   USA | #222222 | 1940: 9, 1960: 10, 1980: 15
 export function parseChartText(text) {
-  const chart = { type: 'line', title: '', unit: '', series: [] };
   const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.some((l) => /^(nhóm|nhom|groups?)\s*:/i.test(l) || /^(loại|loai|type)\s*:\s*(pie|tròn|tron)/i.test(l))) return parsePieText(lines);
+  const chart = { type: 'line', title: '', unit: '', series: [] };
   for (const line of lines) {
     const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit)\s*:\s*(.*)$/i);
     if (meta) {
@@ -202,7 +203,54 @@ export function parseChartText(text) {
   return chart;
 }
 
+// Biểu đồ tròn:
+//   Loại: pie
+//   Tiêu đề: ...
+//   Đơn vị: %
+//   Nhóm: 10–17 #1f3b6e, 18–34 #fbd23c, 35–49 #2f8ac4
+//   Facebook | 14, 29, 30
+function parsePieText(lines) {
+  const chart = { type: 'pie', title: '', unit: '%', categories: [], series: [] };
+  for (const line of lines) {
+    const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit|loại|loai|type|nhóm|nhom|groups?)\s*:\s*(.*)$/i);
+    if (meta) {
+      const k = meta[1].toLowerCase();
+      if (/^(tiêu đề|tieu de|title)$/.test(k)) chart.title = meta[2].trim();
+      else if (/^(đơn vị|don vi|unit)$/.test(k)) chart.unit = meta[2].trim();
+      else if (/^(nhóm|nhom|group|groups)$/.test(k)) {
+        chart.categories = meta[2].split(',').map((x) => x.trim()).filter(Boolean).map((x, i) => {
+          const m = x.match(/^(.*?)\s*(#[0-9a-f]{3,8})?$/i);
+          return { name: m[1].trim(), color: m[2] || CHART_COLORS[(i + 1) % CHART_COLORS.length] };
+        });
+      }
+      continue;
+    }
+    const parts = line.split('|').map((x) => x.trim());
+    if (parts.length < 2) throw new Error(`Dòng không đúng định dạng: "${line}"`);
+    const values = parts[parts.length - 1].split(/[,;]/).map((x) => x.trim()).filter(Boolean).map((v) => {
+      const n = Number(v.replace('%', '').replace(',', '.'));
+      if (!Number.isFinite(n)) throw new Error(`Không đọc được giá trị "${v}" của ${parts[0]}.`);
+      return n;
+    });
+    chart.series.push({ name: parts[0], values });
+  }
+  if (!chart.categories.length) throw new Error('Thiếu dòng "Nhóm: …" (tên các nhóm, vd: Nhóm: 10–17, 18–34, 35–49).');
+  if (!chart.series.length) throw new Error('Chưa có biểu đồ tròn nào (vd: Facebook | 14, 29, 30).');
+  chart.series.forEach((s) => {
+    if (s.values.length !== chart.categories.length) throw new Error(`${s.name} có ${s.values.length} giá trị nhưng có ${chart.categories.length} nhóm.`);
+  });
+  return chart;
+}
+
 export function formatChartText(chart) {
+  if (chart && chart.type === 'pie') {
+    const out = ['Loại: pie'];
+    if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
+    if (chart.unit) out.push(`Đơn vị: ${chart.unit}`);
+    out.push(`Nhóm: ${chart.categories.map((c) => `${c.name} ${c.color}`).join(', ')}`);
+    chart.series.forEach((s) => out.push(`${s.name} | ${s.values.join(', ')}`));
+    return out.join('\n');
+  }
   if (!chart || !Array.isArray(chart.series)) return '';
   const out = [];
   if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
@@ -276,3 +324,19 @@ export const DEGREE_WORDS = {
     slight: { vi: 'Giảm nhẹ', words: 'fall / dip slightly, gradually, marginally · a slight decrease' },
   },
 };
+
+// Phân tích 1 miếng của biểu đồ tròn: xếp hạng trong biểu đồ, so sánh cùng nhóm ở biểu đồ khác, miếng gần bằng
+export function analyzeSlice(chart, si, ci) {
+  const vals = chart.series[si].values;
+  const v = vals[ci];
+  const sorted = [...vals].sort((a, b) => b - a);
+  const rank = sorted.indexOf(v) + 1;
+  const total = vals.length;
+  const others = chart.series.map((s, i) => ({ name: s.name, value: s.values[ci], i })).filter((o) => o.i !== si);
+  const near = vals.map((x, i) => ({ i, x })).filter((o) => o.i !== ci && Math.abs(o.x - v) <= 1.5)
+    .map((o) => ({ name: chart.categories[o.i].name, value: o.x }));
+  const nearAcross = others.filter((o) => Math.abs(o.value - v) <= 1.5);
+  const ratio = (a, b) => (b ? a / b : 0);
+  const ratios = others.map((o) => ({ ...o, r: ratio(v, o.value) }));
+  return { value: v, rank, total, others, near, nearAcross, ratios, isTop: rank === 1, isBottom: rank === total };
+}

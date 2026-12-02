@@ -402,3 +402,15 @@ textarea.essay:disabled { background: #fbfaf7; }
 .tpl-label { font-weight: 700; color: #475569; font-size: .88rem; margin: 10px 0 2px; }
 .tpl-desc { color: #6b7280; font-size: .88rem; margin: 0 0 4px; }
 .tpl-pat .ph, .tpl-label .ph { font-style: normal; }
+
+/* ---------- Biểu đồ tròn ---------- */
+.pie-chart { background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.pie-chart .slice { transition: transform .15s; transform-box: fill-box; }
+.pie-chart.interactive .slice { cursor: pointer; }
+.pie-chart.interactive .slice:hover { filter: brightness(1.08); }
+.pie-chart .slice.sel { transform: translate(var(--dx), var(--dy)); stroke: #111; stroke-width: 2.5; }
+.chart-legend i.sq { width: 13px; height: 13px; border-radius: 3px; }
+.panel-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0 4px; }
+.panel-tabs button { font: inherit; font-size: .8rem; font-weight: 600; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+.panel-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.trend-badge.none { background: #475569; }
