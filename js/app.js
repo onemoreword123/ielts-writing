@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612030914';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612030944';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612030914';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612030914';
+} from './core.js?v=202612030944';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612030944';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -864,6 +864,191 @@ function readingLinksHTML(links) {
     </div>`;
 }
 
+// =====================================================================
+//  BRAINSTORMING SPACE (Task 1): ô ghi chú có định dạng + bút chì vẽ / tẩy
+// =====================================================================
+const BS_COLORS = [['#1f2937', 'Đen'], ['#dc2626', 'Đỏ'], ['#2563eb', 'Xanh dương'], ['#16a34a', 'Xanh lá']];
+const BS_MAX_POINTS = 30000; // giới hạn để dữ liệu nộp không quá nặng (~150KB)
+function bsHasContent(bs) {
+  if (!bs) return false;
+  const txt = String(bs.html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+  return !!txt || (bs.ink || []).length > 0;
+}
+function bsPaint(canvas, ink, w, h) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  (ink || []).forEach((st) => bsStroke(g, st));
+}
+function bsStroke(g, st, from = 0) {
+  const pts = st.p; if (!pts || pts.length < 2) return;
+  g.globalCompositeOperation = st.e ? 'destination-out' : 'source-over';
+  g.strokeStyle = st.c || '#1f2937'; g.lineWidth = st.e ? 18 : 2.2;
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath();
+  const i0 = Math.max(0, from - 2);
+  g.moveTo(pts[i0], pts[i0 + 1]);
+  if (pts.length === 2) g.lineTo(pts[0] + 0.1, pts[1]);
+  for (let i = i0 + 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+  g.stroke();
+  g.globalCompositeOperation = 'source-over';
+}
+function brainstormBoxHTML() {
+  return `
+    <div class="bs-box" id="bs-box">
+      <div class="bs-head"><strong>🧠 Brainstorming space</strong><span class="small muted">Ghi ý, dàn bài, số liệu nổi bật… Không tính vào số từ.</span>
+        <span class="spacer"></span><button type="button" class="btn ghost small" id="bs-fold">Thu gọn</button></div>
+      <div class="bs-body" id="bs-body">
+        <div class="bs-toolbar">
+          <div class="bs-modes">
+            <button type="button" data-bs-mode="text" class="active" title="Gõ chữ">✍️ Gõ chữ</button>
+            <button type="button" data-bs-mode="pen" title="Bút chì để vẽ">✏️ Bút chì</button>
+            <button type="button" data-bs-mode="erase" title="Tẩy nét vẽ">🧽 Tẩy</button>
+          </div>
+          <span class="bs-colors">${BS_COLORS.map(([c, n], i) => `<button type="button" class="bs-color ${i ? '' : 'active'}" data-bs-color="${c}" title="${n}" style="--c:${c}"></button>`).join('')}</span>
+          <span class="bs-sep"></span>
+          <button type="button" data-bs-cmd="bold" title="In đậm (Ctrl+B)"><b>B</b></button>
+          <button type="button" data-bs-cmd="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>
+          <button type="button" data-bs-cmd="underline" title="Gạch chân (Ctrl+U)"><u>U</u></button>
+          <button type="button" data-bs-cmd="strikeThrough" title="Gạch ngang"><s>S</s></button>
+          <button type="button" data-bs-cmd="hilite" title="Tô vàng"><mark>Tô</mark></button>
+          <button type="button" data-bs-cmd="removeFormat" title="Xoá định dạng">⌫</button>
+          <span class="spacer"></span>
+          <button type="button" data-bs-cmd="undoInk" title="Bỏ nét vẽ vừa rồi">↶</button>
+          <button type="button" data-bs-cmd="clearInk" title="Xoá hết nét vẽ">🗑</button>
+        </div>
+        <div class="bs-wrap" id="bs-wrap"><div class="bs-inner" id="bs-inner">
+          <div class="bs-ed" id="bs-ed" contenteditable="false" spellcheck="false" data-ph="Gõ ý tưởng ở đây, hoặc chọn ✏️ Bút chì để vẽ / khoanh / nối ý…"></div>
+          <canvas class="bs-ink" id="bs-ink"></canvas>
+        </div></div>
+      </div>
+    </div>`;
+}
+// Gắn chức năng cho ô brainstorm đang viết. Trả về { enable(), get() }
+function mountBrainstorm(init, { onChange, onPaste }) {
+  const box = document.getElementById('bs-box');
+  const wrap = document.getElementById('bs-wrap');
+  const inner = document.getElementById('bs-inner');
+  const ed = document.getElementById('bs-ed');
+  const cv = document.getElementById('bs-ink');
+  const ink = Array.isArray(init?.ink) ? init.ink : [];
+  ed.innerHTML = init?.html ? cleanPaste(init.html) : '';
+  let mode = 'text', color = BS_COLORS[0][0], cur = null, enabled = false;
+  const totalPts = () => ink.reduce((a, s) => a + s.p.length / 2, 0);
+  const inkBottom = () => ink.reduce((m, s) => { for (let i = 1; i < s.p.length; i += 2) if (s.p[i] > m) m = s.p[i]; return m; }, 0);
+  const size = () => {
+    inner.style.minHeight = Math.max(wrap.clientHeight, inkBottom() + 10) + 'px';
+    ed.style.minHeight = wrap.clientHeight + 'px';
+    bsPaint(cv, ink, inner.clientWidth, inner.clientHeight);
+  };
+  const data = () => ({ html: ed.innerHTML, ink, w: inner.clientWidth, h: inner.clientHeight });
+  const changed = () => onChange(data());
+  const ro = new ResizeObserver(() => { if (!cur) size(); });
+  ro.observe(wrap); ro.observe(ed);
+  onCleanup(() => ro.disconnect());
+  size();
+
+  const setMode = (m) => {
+    mode = m;
+    box.querySelectorAll('[data-bs-mode]').forEach((b) => b.classList.toggle('active', b.dataset.bsMode === m));
+    inner.classList.toggle('drawing', m !== 'text');
+    inner.classList.toggle('erasing', m === 'erase');
+    if (m === 'text' && enabled) ed.focus();
+  };
+  box.querySelectorAll('[data-bs-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.bsMode)));
+  box.querySelectorAll('[data-bs-color]').forEach((b) => b.addEventListener('mousedown', (e) => e.preventDefault()));
+  box.querySelectorAll('[data-bs-color]').forEach((b) => b.addEventListener('click', () => {
+    color = b.dataset.bsColor;
+    box.querySelectorAll('[data-bs-color]').forEach((x) => x.classList.toggle('active', x === b));
+    const sel = window.getSelection();
+    if (mode === 'text' && enabled && sel.rangeCount && !sel.isCollapsed && ed.contains(sel.anchorNode)) {
+      document.execCommand('styleWithCSS', false, true);
+      document.execCommand('foreColor', false, color); changed();
+    } else if (mode === 'erase') setMode('pen');
+  }));
+  box.querySelectorAll('[data-bs-cmd]').forEach((b) => {
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // giữ vùng chọn
+    b.addEventListener('click', () => {
+      if (!enabled) return;
+      const c = b.dataset.bsCmd;
+      if (c === 'undoInk') { ink.pop(); size(); changed(); return; }
+      if (c === 'clearInk') { if (ink.length && confirm('Xoá hết nét vẽ?')) { ink.length = 0; size(); changed(); } return; }
+      if (mode !== 'text') setMode('text');
+      ed.focus();
+      document.execCommand('styleWithCSS', false, c === 'hilite');
+      if (c === 'hilite') document.execCommand('hiliteColor', false, '#fef08a');
+      else document.execCommand(c, false, null);
+      changed();
+    });
+  });
+  ed.addEventListener('input', changed);
+  ed.addEventListener('paste', (e) => {
+    if (!onPaste(e)) return;
+    e.preventDefault(); // chỉ cho dán chữ thường
+    document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+  });
+  ed.addEventListener('drop', (e) => { e.preventDefault(); onPaste(e); });
+
+  const pos = (e) => { const r = inner.getBoundingClientRect(); return [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)]; };
+  cv.addEventListener('pointerdown', (e) => {
+    if (!enabled || mode === 'text' || e.button > 0) return;
+    if (totalPts() > BS_MAX_POINTS) { toast('Ô brainstorm đã vẽ quá nhiều. Hãy xoá bớt nét vẽ.', 'warn'); return; }
+    e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    cur = { c: color, p: pos(e) };
+    if (mode === 'erase') cur.e = 1;
+    bsStroke(cv.getContext('2d'), cur);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!cur) return;
+    const [x, y] = pos(e); const n = cur.p.length;
+    if (Math.abs(x - cur.p[n - 2]) + Math.abs(y - cur.p[n - 1]) < 2) return;
+    cur.p.push(x, y);
+    bsStroke(cv.getContext('2d'), cur, n);
+  });
+  const end = () => {
+    if (!cur) return;
+    ink.push(cur); cur = null;
+    if (inkBottom() + 10 > inner.clientHeight) size();
+    changed();
+  };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+
+  document.getElementById('bs-fold').addEventListener('click', (e) => {
+    const body = document.getElementById('bs-body');
+    body.hidden = !body.hidden;
+    e.target.textContent = body.hidden ? 'Mở ra' : 'Thu gọn';
+    if (!body.hidden) size();
+  });
+  return {
+    enable() { enabled = true; ed.contentEditable = 'true'; },
+    get: data,
+  };
+}
+// Xem lại (chỉ đọc) — cho học sinh xem lại & giáo viên khi chấm
+function brainstormViewHTML(bs) {
+  if (!bsHasContent(bs)) return '';
+  return `
+    <details class="card bs-view-card" style="margin-top:16px">
+      <summary><strong>🧠 Brainstorming space</strong></summary>
+      <div class="bs-wrap ro"><div class="bs-inner" style="width:${Math.max(200, Number(bs.w) || 600)}px;min-height:${Math.max(60, Number(bs.h) || 150)}px">
+        <div class="bs-ed">${cleanPaste(String(bs.html || ''))}</div><canvas class="bs-ink"></canvas></div></div>
+    </details>`;
+}
+function paintBrainstormView(root, bs) {
+  const card = root.querySelector('.bs-view-card');
+  if (!card) return;
+  const paint = () => {
+    const inner = card.querySelector('.bs-inner');
+    bsPaint(card.querySelector('canvas'), bs.ink, inner.clientWidth, inner.clientHeight);
+  };
+  card.addEventListener('toggle', () => { if (card.open) paint(); });
+}
+
 async function viewWrite(ctx) {
   const promptId = Number(ctx.params[0]);
   let rev = ctx.query.get('rev') ? Number(ctx.query.get('rev')) : null;
@@ -958,6 +1143,7 @@ async function viewWrite(ctx) {
           <span class="spacer"></span>
           <button class="btn orange" id="submit" disabled>Nộp bài</button>
         </div>
+        ${p.task_type === 'task1' ? brainstormBoxHTML() : ''}
         <textarea class="essay" id="essay" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
           placeholder="Bắt đầu viết bài của bạn ở đây…" disabled></textarea>
         <div class="small muted" style="margin-top:6px">Bài được tự động lưu nháp trên máy này.</div>
@@ -992,6 +1178,7 @@ async function viewWrite(ctx) {
   const $mon = document.getElementById('monitor');
   ta.value = d.content || '';
   let submitted = false;
+  let bsCtl = null;
   let started = false;
   let warned5 = d.elapsed >= limit - 300;
   let warned0 = d.elapsed >= limit;
@@ -1078,6 +1265,7 @@ async function viewWrite(ctx) {
     saveDraft(key, d);
     document.getElementById('start-overlay').remove();
     ta.disabled = false;
+    bsCtl?.enable();
     document.getElementById('submit').disabled = false;
     let last = Date.now();
     let lastProg = d.progress.length ? d.progress[d.progress.length - 1][0] : -999;
@@ -1138,6 +1326,12 @@ async function viewWrite(ctx) {
   };
   ta.addEventListener('paste', onPaste);
   ta.addEventListener('drop', onPaste);
+  if (document.getElementById('bs-box')) {
+    bsCtl = mountBrainstorm(d.bs, {
+      onChange: (bs) => { d.bs = bs; },
+      onPaste: (e) => { onPaste(e); return pasteAllowed() && e.type === 'paste'; },
+    });
+  }
   ta.addEventListener('beforeinput', (e) => {
     if (/^insertFrom(Paste|Drop|PasteAsQuotation)/.test(e.inputType || '') && !pasteAllowed()) e.preventDefault();
   });
@@ -1230,7 +1424,12 @@ async function viewWrite(ctx) {
       reading_opens: d.readingOpens || 0,
       reading_sec: d.readingSec || 0,
     };
+    if (bsCtl) { const bs = bsCtl.get(); if (bsHasContent(bs)) row.brainstorm = bs; }
     let { data, error: err } = await sb.from('submissions').insert(row).select('id').single();
+    if (err && /brainstorm/.test(err.message)) {
+      delete row.brainstorm; // CSDL chưa có cột brainstorm → nộp bài không kèm ô nháp
+      ({ data, error: err } = await sb.from('submissions').insert(row).select('id').single());
+    }
     if (err && /reading_(opens|sec)/.test(err.message)) {
       // CSDL chưa cập nhật cột mới → nộp không kèm thông tin bài đọc
       delete row.reading_opens; delete row.reading_sec;
@@ -1310,6 +1509,7 @@ async function viewResult(ctx) {
       <div class="prompt-text" style="margin-top:10px">${esc(p.prompt || '')}</div>
       ${promptVisualHTML(p)}
     </details>
+    ${brainstormViewHTML(s.brainstorm)}
 
     ${graded && fbRows ? `
     <div class="card" style="margin-top:16px">
@@ -1347,6 +1547,7 @@ async function viewResult(ctx) {
         <div class="model-answer" style="margin-top:12px">${esc(ans.model_answer)}</div>
       </details>` : ''}`;
 
+  paintBrainstormView($app, s.brainstorm);
   if (graded && fbRows) {
     wireFeedback(document.getElementById('fb-view'));
     document.querySelectorAll('#fbtabs button').forEach((b) => b.addEventListener('click', () => {
@@ -1655,6 +1856,7 @@ async function viewGrade(ctx) {
           <div class="info-box" style="margin:0 0 10px">🖱️ <strong>Bôi đen</strong> một từ/câu trong bài để đánh dấu lỗi. Bấm vào chỗ đã tô màu để xem lỗi.</div>
           <div class="essay-view selectable" id="essay"></div>
         </div>
+        ${brainstormViewHTML(s.brainstorm)}
         <div class="card" style="margin-top:16px">
           <h3>Giám sát quá trình viết</h3>
           <div class="grid cols-2">
@@ -1842,6 +2044,7 @@ async function viewGrade(ctx) {
   setMode(isDocFb || (!fbRows && !list.length) ? 'direct' : fbRows ? 'paste' : 'mark');
 
   // ===== Chữa trực tiếp =====
+  paintBrainstormView($app, s.brainstorm);
   const ed = document.getElementById('ed');
   const edWrap = document.getElementById('ed-wrap');
   const edFloat = document.getElementById('ed-float');

@@ -189,6 +189,9 @@ create index if not exists class_prompts_prompt_idx on public.class_prompts (pro
 create index if not exists profiles_class_idx on public.profiles (class_id);
 create index if not exists templates_task_idx on public.sentence_templates (task_type, sort_order);
 
+-- Ô brainstorm (Task 1): chữ có định dạng + nét vẽ
+alter table public.submissions add column if not exists brainstorm jsonb;
+
 -- ---------- 5f. GIAO MẪU CÂU THEO LỚP ---------------------------------
 create table if not exists public.class_templates (
   class_id bigint not null references public.classes (id) on delete cascade,
