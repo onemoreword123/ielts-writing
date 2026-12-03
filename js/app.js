@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612030906';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612030914';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612030906';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612030906';
+} from './core.js?v=202612030914';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612030914';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -329,7 +329,7 @@ function renderNav() {
     state.profile.full_name + (state.profile.role === 'teacher' ? ' (Giáo viên)' : '');
   const links = state.profile.role === 'teacher'
     ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/prompts', 'Đề bài'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
-    : [['#/home', 'Đề bài & bài đã nộp'], ['#/templates', 'Mẫu câu'], ['#/stats', 'Lỗi của tôi']];
+    : [['#/home', 'Đề bài & bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
   refreshPastePill();
@@ -392,7 +392,7 @@ const routes = [
   [/^#\/write\/(\d+)$/, 'student', viewWrite],
   [/^#\/result\/(\d+)$/, 'any', viewResult],
   [/^#\/stats$/, 'student', viewMyStats],
-  [/^#\/templates$/, 'any', viewTemplates],
+  [/^#\/templates$/, 'teacher', viewTemplates],
   [/^#\/t\/queue$/, 'teacher', viewQueue],
   [/^#\/t\/grade\/(\d+)$/, 'teacher', viewGrade],
   [/^#\/t\/prompts$/, 'teacher', viewPrompts],
@@ -731,7 +731,7 @@ function promptVisualHTML(p) {
 function chartPanelHTML(chart, sel, tplByKind) {
   const { segments, points } = analyzeChart(chart);
   const unit = chart.unit || '';
-  const tpl = (k) => (tplByKind[k] ? `<div class="tpl-lines">${templateLinesHTML(tplByKind[k].content)}</div>` : `<p class="small muted">Chưa có mẫu câu "${KIND_LABELS[k] || k}". Giáo viên có thể thêm ở trang Mẫu câu.</p>`);
+  const tpl = (k) => (tplByKind[k] ? `<div class="tpl-lines">${templateLinesHTML(tplByKind[k].content)}</div>` : `<p class="small muted">${state.profile?.role === 'teacher' ? `Chưa có mẫu câu "${KIND_LABELS[k] || k}" (hoặc chưa mở cho lớp). Thêm ở trang Mẫu câu, mở ở Lớp học → Mẫu câu.` : `Giáo viên chưa mở mẫu câu "${KIND_LABELS[k] || k}" cho lớp của bạn.`}</p>`);
   const futureBox = () => `<div class="future-box"><strong>⚠️ Đây là số liệu dự đoán</strong>${tpl('future')}</div>`;
   if (sel.type === 'seg') {
     const sg = segments[sel.i];
@@ -943,7 +943,7 @@ async function viewWrite(ctx) {
         ${readingLinksHTML(p.reading_links)}
         <hr style="border:none;border-top:1px solid var(--line);margin:18px 0">
         <h3>Bí ý tưởng?</h3>
-        <button class="btn ghost small tpl-btn" id="open-tpl" type="button">📐 Mẫu câu cho dạng bài này (${templates.length})</button>
+        ${templates.length ? `<button class="btn ghost small tpl-btn" id="open-tpl" type="button">📐 Mẫu câu cho dạng bài này (${templates.length})</button>` : ''}
         ${hintDefs.length ? `
           <p class="small muted" style="margin-top:10px">Gợi ý bên dưới sẽ được ghi lại cho giáo viên. Hãy thử tự nghĩ trước nhé!</p>
           <div class="hint-buttons">${hintDefs.map(([lv, name, , t]) => `<button class="btn ghost small hint-btn-${t}" data-hint="${lv}">Gợi ý ${lv}: ${name}</button>`).join('')}</div>
@@ -1001,7 +1001,7 @@ async function viewWrite(ctx) {
   if (chartBox) bindChart(chartBox, p.chart, tplByKind);
 
   // ----- Mẫu câu
-  document.getElementById('open-tpl').addEventListener('click', () => {
+  document.getElementById('open-tpl')?.addEventListener('click', () => {
     modal({
       title: `📐 Mẫu câu: ${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}${p.category ? ' · ' + esc(p.category) : ''}`,
       body: `<p class="small muted">Thay phần <span class="ph">[trong ngoặc]</span> bằng ý của bạn. Đừng chép nguyên câu, hãy biến tấu cho hợp với bài.</p>${templatesHTML(templates)}`,
@@ -2499,16 +2499,98 @@ async function previewPrompt(id) {
   });
 }
 
+// ---------- Giao mẫu câu theo lớp ----------
+function tplGroupKey(t) {
+  if (t.task_type === 'task1') return t.category === 'Dynamic' ? 'Task 1 · Dynamic (xu hướng)' : t.category === 'Static' ? 'Task 1 · Static (so sánh)' : `Task 1 · ${t.category || 'Mọi dạng'}`;
+  return `Task 2 · ${t.category || 'Mọi dạng'}`;
+}
+function classTemplatesCardHTML(cls, tpls, openRows) {
+  if (!openRows) {
+    return `<div class="card"><div class="error-box">Cơ sở dữ liệu chưa có phần "giao mẫu câu theo lớp" (class_templates). Hãy nhắn Claude "ok" để tạo, hoặc chạy lại file schema.sql.</div></div>`;
+  }
+  const open = new Set(openRows.filter((r) => r.class_id === cls.id).map((r) => r.template_id));
+  const groups = {};
+  tpls.forEach((t) => { (groups[tplGroupKey(t)] ||= []).push(t); });
+  const keys = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+  return `
+    <div class="card">
+      <div class="row between" style="align-items:flex-end">
+        <h2 class="serif-title" style="margin:0">${esc(cls.code)} · Mẫu câu</h2>
+        <span class="muted"><strong id="tpl-open-total">${tpls.filter((t) => open.has(t.id)).length}</strong> / ${tpls.length} mục đang mở</span>
+      </div>
+      <p class="muted small" style="margin-top:6px">Mẫu câu <b>chỉ hiện khi học sinh làm bài</b>, đúng trường hợp: bấm vào biểu đồ, các nút gợi ý, nút mẫu câu cho dạng bài. Bật mục nào thì học sinh lớp ${esc(cls.code)} mới thấy mục đó. Thêm/sửa nội dung ở trang <a href="#/templates">Mẫu câu</a>.</p>
+      ${keys.length ? keys.map((k) => `
+        <div class="topic-group" data-group="${esc(k)}">
+          <div class="topic-group-head"><strong>${esc(k)}</strong>
+            <span class="row" style="gap:6px"><span class="muted small" data-gcount>${groups[k].filter((t) => open.has(t.id)).length} / ${groups[k].length} đang mở</span>
+              <button type="button" class="btn ghost small" data-all="1">Mở hết</button><button type="button" class="btn ghost small" data-all="0">Đóng hết</button></span></div>
+          ${groups[k].map((t) => `
+            <div class="topic-row">
+              <div class="topic-main">
+                <strong>${esc(t.section)}</strong>
+                ${t.kind ? `<span class="badge kind-badge">📈 ${esc(KIND_LABELS[t.kind] || t.kind)}</span>` : ''}
+                <button class="btn ghost small" data-tpreview="${t.id}" type="button">Xem</button>
+              </div>
+              <label class="switch"><input type="checkbox" data-topen="${t.id}" ${open.has(t.id) ? 'checked' : ''}><span class="slider"></span></label>
+            </div>`).join('')}
+        </div>`).join('') : '<div class="empty">Chưa có mẫu câu nào. Thêm ở trang <a href="#/templates">Mẫu câu</a>.</div>'}
+    </div>`;
+}
+function bindClassTemplates(cls, tpls) {
+  const refresh = () => {
+    const boxes = [...$app.querySelectorAll('[data-topen]')];
+    const n = boxes.filter((b) => b.checked).length;
+    document.getElementById('tpl-open-total').textContent = n;
+    const tc = document.getElementById('tpl-tab-count'); if (tc) tc.textContent = n;
+    $app.querySelectorAll('[data-group]').forEach((g) => {
+      const bs = [...g.querySelectorAll('[data-topen]')];
+      g.querySelector('[data-gcount]').textContent = `${bs.filter((b) => b.checked).length} / ${bs.length} đang mở`;
+    });
+  };
+  const setOpen = async (ids, on) => {
+    const { error } = on
+      ? await sb.from('class_templates').upsert(ids.map((id) => ({ class_id: cls.id, template_id: id })), { onConflict: 'class_id,template_id', ignoreDuplicates: true })
+      : await sb.from('class_templates').delete().eq('class_id', cls.id).in('template_id', ids);
+    if (error) { toast(dbHint(error), 'error', 8000); return false; }
+    return true;
+  };
+  $app.querySelectorAll('[data-topen]').forEach((box) => box.addEventListener('change', async () => {
+    box.disabled = true;
+    const ok = await setOpen([Number(box.dataset.topen)], box.checked);
+    box.disabled = false;
+    if (!ok) { box.checked = !box.checked; return; }
+    refresh();
+  }));
+  $app.querySelectorAll('[data-all]').forEach((b) => b.addEventListener('click', async () => {
+    const g = b.closest('[data-group]');
+    const on = b.dataset.all === '1';
+    const boxes = [...g.querySelectorAll('[data-topen]')].filter((x) => x.checked !== on);
+    if (!boxes.length) return;
+    if (await setOpen(boxes.map((x) => Number(x.dataset.topen)), on)) {
+      boxes.forEach((x) => { x.checked = on; });
+      refresh();
+      toast(on ? `Đã mở ${boxes.length} mục cho lớp ${cls.code}` : `Đã đóng ${boxes.length} mục`, 'ok', 2500);
+    }
+  }));
+  $app.querySelectorAll('[data-tpreview]').forEach((b) => b.addEventListener('click', async () => {
+    const { data: t } = await sb.from('sentence_templates').select('*').eq('id', Number(b.dataset.tpreview)).maybeSingle();
+    if (!t) return;
+    modal({ title: esc(t.section), wide: true, body: `<div class="tpl-lines">${templateLinesHTML(t.content)}</div>` });
+  }));
+}
+
 async function viewStudents(ctx) {
-  const [classes, profiles, subs, allPrompts, openRows] = await Promise.all([
+  const [classes, profiles, subs, allPrompts, openRows, allTpls, openTpls] = await Promise.all([
     fetchAll(() => sb.from('classes').select('id, code, level').order('code')),
     fetchAll(() => sb.from('profiles').select('id, full_name, username, class_id, created_at').eq('role', 'student').order('full_name')),
     fetchAll(() => sb.from('submissions').select('student_id, prompt_id, status, band_overall, submitted_at').order('submitted_at')),
     fetchAll(() => sb.from('prompts').select('id, task_type, category, title, is_active, created_at').order('created_at', { ascending: false })),
     fetchAll(() => sb.from('class_prompts').select('class_id, prompt_id')).catch(() => []),
+    fetchAll(() => sb.from('sentence_templates').select('id, task_type, category, kind, section, sort_order').order('sort_order')).catch(() => []),
+    fetchAll(() => sb.from('class_templates').select('class_id, template_id')).catch(() => null),
   ]);
   if (!ctx.alive()) return;
-  const tab = ctx.query.get('tab') === 'prompts' ? 'prompts' : 'students';
+  const tab = ['prompts', 'templates'].includes(ctx.query.get('tab')) ? ctx.query.get('tab') : 'students';
   const by = {};
   subs.forEach((s) => { (by[s.student_id] ||= []).push(s); });
   const unassigned = profiles.filter((p) => !p.class_id || !classes.some((c) => c.id === p.class_id));
@@ -2526,7 +2608,7 @@ async function viewStudents(ctx) {
       <button class="btn ghost" id="export-csv">⬇ Xuất danh sách (CSV)</button></div>
 
     <div class="tabs class-tabs">
-      ${classes.map((c) => `<a class="class-tab ${String(c.id) === sel ? 'active' : ''}" href="#/t/students?class=${c.id}${tab === 'prompts' ? '&tab=prompts' : ''}">
+      ${classes.map((c) => `<a class="class-tab ${String(c.id) === sel ? 'active' : ''}" href="#/t/students?class=${c.id}${tab !== 'students' ? '&tab=' + tab : ''}">
         <strong>${esc(c.code)}</strong> <span>${esc(c.level)}</span></a>`).join('')}
       ${unassigned.length ? `<a class="class-tab ${sel === 'none' ? 'active' : ''}" href="#/t/students?class=none"><strong>Chưa xếp lớp</strong> <span>${unassigned.length}</span></a>` : ''}
       <button class="class-tab add" id="new-class">+ Lớp mới</button>
@@ -2537,10 +2619,11 @@ async function viewStudents(ctx) {
     ${cls ? `<div class="tabs sub-tabs">
       <a class="sub-tab ${tab === 'students' ? 'active' : ''}" href="#/t/students?class=${cls.id}">👥 Học sinh <span>${list.length}</span></a>
       <a class="sub-tab ${tab === 'prompts' ? 'active' : ''}" href="#/t/students?class=${cls.id}&tab=prompts">📝 Đề bài <span id="open-tab-count">${openRows.filter((r) => r.class_id === cls.id && allPrompts.some((p) => p.id === r.prompt_id && p.is_active)).length}</span></a>
+      <a class="sub-tab ${tab === 'templates' ? 'active' : ''}" href="#/t/students?class=${cls.id}&tab=templates">📐 Mẫu câu <span id="tpl-tab-count">${(openTpls || []).filter((r) => r.class_id === cls.id).length}</span></a>
       <a class="sub-tab" href="#/t/stats?class=${cls.id}">📊 Thống kê lỗi</a>
     </div>` : ''}
 
-    ${cls && tab === 'prompts' ? classPromptsCardHTML(cls, allPrompts, openRows, subs, list) : cls || unassigned.length ? `
+    ${cls && tab === 'templates' ? classTemplatesCardHTML(cls, allTpls, openTpls) : cls && tab === 'prompts' ? classPromptsCardHTML(cls, allPrompts, openRows, subs, list) : cls || unassigned.length ? `
     <div class="card">
       <div class="row between" style="align-items:flex-end">
         <h2 class="serif-title" style="margin:0">${cls ? `${esc(cls.code)} · Học sinh` : 'Chưa xếp lớp'}</h2>
@@ -2599,6 +2682,7 @@ async function viewStudents(ctx) {
 
   // ----- Mở/đóng đề cho lớp
   if (cls && tab === 'prompts') bindClassPrompts(cls, allPrompts, openRows);
+  if (cls && tab === 'templates' && openTpls) bindClassTemplates(cls, allTpls);
 
   // ----- Lớp học
   document.getElementById('new-class').addEventListener('click', async () => {
@@ -2836,9 +2920,15 @@ async function viewTemplates(ctx) {
   const isT = state.profile.role === 'teacher';
   const task = ctx.query.get('task') === 'task1' ? 'task1' : 'task2';
   const cat = ctx.query.get('cat') || '';
-  const { data, error } = await sb.from('sentence_templates').select('*').order('sort_order').order('id');
+  const [{ data, error }, tplClasses, tplOpen] = await Promise.all([
+    sb.from('sentence_templates').select('*').order('sort_order').order('id'),
+    isT ? fetchAll(() => sb.from('classes').select('id, code').order('code')).catch(() => []) : Promise.resolve([]),
+    isT ? fetchAll(() => sb.from('class_templates').select('class_id, template_id')).catch(() => []) : Promise.resolve([]),
+  ]);
   if (!ctx.alive()) return;
   if (error) { renderError(dbHint(error)); return; }
+  const codeOfCls = Object.fromEntries(tplClasses.map((c) => [c.id, c.code]));
+  const openFor = (tid) => tplOpen.filter((r) => r.template_id === tid).map((r) => codeOfCls[r.class_id]).filter(Boolean).sort();
   const all = (data || []).filter((t) => t.task_type === task);
   const cats = [...new Set([...PROMPT_CATS[task], ...all.map((t) => t.category).filter(Boolean)])]
     .filter((c) => all.some((t) => t.category === c) || isT);
@@ -2850,7 +2940,8 @@ async function viewTemplates(ctx) {
   const sectionHTML = (t) => `
     <div class="tpl-section">
       <div class="row between">
-        <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}${t.kind ? ` <span class="badge kind-badge" title="Hiện khi học sinh bấm vào biểu đồ / nút gợi ý">📈 ${esc(KIND_LABELS[t.kind] || t.kind)}</span>` : ''}</div>
+        <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}${t.kind ? ` <span class="badge kind-badge" title="Hiện khi học sinh bấm vào biểu đồ / nút gợi ý">📈 ${esc(KIND_LABELS[t.kind] || t.kind)}</span>` : ''}
+          ${isT ? (openFor(t.id).length ? openFor(t.id).map((c) => ` <span class="badge graded">${esc(c)}</span>`).join('') : ' <span class="small muted">· chưa mở cho lớp nào</span>') : ''}</div>
         ${isT ? `<div class="row" style="gap:4px"><button class="btn ghost small" data-edit="${t.id}">Sửa</button>
           <button class="btn ghost small" data-del="${t.id}" style="color:var(--danger);border-color:var(--danger)">Xoá</button></div>` : ''}
       </div>
@@ -2859,7 +2950,7 @@ async function viewTemplates(ctx) {
 
   $app.innerHTML = `
     <div class="page-head"><div><h1>📐 Mẫu câu</h1>
-      <p class="muted">Các mẫu câu hay dùng cho từng phần của bài viết. Thay phần <span class="ph">[trong ngoặc]</span> bằng ý của bạn.</p></div>
+      <p class="muted">Kho mẫu câu của bạn. Học sinh <b>không thấy trang này</b>: mẫu câu chỉ hiện khi các em làm bài, và chỉ những mục bạn đã mở ở <a href="#/t/students?tab=templates">Lớp học → Mẫu câu</a>.</p></div>
       ${isT ? '<button class="btn" id="tpl-new">+ Thêm mục mẫu câu</button>' : ''}</div>
     <div class="tabs">
       <a class="btn small ${task === 'task2' ? '' : 'ghost'}" href="${link({ task: 'task2' })}">Task 2</a>
@@ -2898,6 +2989,7 @@ async function viewTemplates(ctx) {
             ${Object.entries(KIND_LABELS).map(([k, l]) => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${l}</option>`).join('')}
           </select><div class="hint">Vd chọn "Tăng" thì mẫu này hiện khi học sinh bấm vào đoạn đang tăng.</div></div>
         </div>
+        ${tplClasses.length ? `<div class="field"><label>Mở cho lớp</label><div class="class-checks">${tplClasses.map((c) => `<label class="class-check"><input type="checkbox" class="t-cls" value="${c.id}" ${init.id && tplOpen.some((r) => r.template_id === init.id && r.class_id === c.id) ? 'checked' : ''}> <strong>${esc(c.code)}</strong></label>`).join('')}</div></div>` : ''}
         <div class="field"><label>Mẫu câu (mỗi dòng một câu)</label>
           <textarea id="t-content" rows="9" placeholder="It is often argued that [viết lại ý của đề].&#10;In recent years, [chủ đề] has become…">${esc(v.content)}</textarea>
           <div class="hint">Phần cần tự điền đặt trong ngoặc vuông, vd <code>[lý do]</code>, sẽ được tô màu. Đầu dòng có thể dùng:
@@ -2917,6 +3009,7 @@ async function viewTemplates(ctx) {
           v.sort_order = Number(root.querySelector('#t-order').value) || 0;
           v.section = root.querySelector('#t-section').value.trim();
           v.kind = root.querySelector('#t-kind').value;
+          v.classes = [...root.querySelectorAll('.t-cls:checked')].map((x) => Number(x.value));
           v.content = root.querySelector('#t-content').value;
         };
         root.addEventListener('input', sync);
@@ -2927,10 +3020,23 @@ async function viewTemplates(ctx) {
     if (!ok) return;
     if (!v.section) { toast('Hãy nhập tên mục.', 'warn'); return; }
     const row = { task_type: v.task_type, category: v.category, section: v.section, content: v.content, sort_order: v.sort_order, kind: v.kind };
-    const { error: err } = init.id
-      ? await sb.from('sentence_templates').update(row).eq('id', init.id)
-      : await sb.from('sentence_templates').insert(row);
-    if (err) { toast(dbHint(err), 'error', 8000); return; }
+    let tid = init.id;
+    if (init.id) {
+      const { error: err } = await sb.from('sentence_templates').update(row).eq('id', init.id);
+      if (err) { toast(dbHint(err), 'error', 8000); return; }
+    } else {
+      const { data: ins, error: err } = await sb.from('sentence_templates').insert(row).select('id').single();
+      if (err) { toast(dbHint(err), 'error', 8000); return; }
+      tid = ins.id;
+    }
+    if (tplClasses.length && v.classes) {
+      const before = new Set(tplOpen.filter((r) => r.template_id === tid).map((r) => r.class_id));
+      const want = new Set(v.classes);
+      const add = [...want].filter((c) => !before.has(c)).map((c) => ({ class_id: c, template_id: tid }));
+      const del = [...before].filter((c) => !want.has(c));
+      if (add.length) { const { error: e1 } = await sb.from('class_templates').insert(add); if (e1) toast(dbHint(e1), 'error', 8000); }
+      if (del.length) await sb.from('class_templates').delete().eq('template_id', tid).in('class_id', del);
+    }
     toast('Đã lưu', 'ok');
     location.hash = link(v.category ? { task: v.task_type, cat: v.category } : { task: v.task_type });
     route();

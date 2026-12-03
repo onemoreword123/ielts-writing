@@ -189,6 +189,15 @@ create index if not exists class_prompts_prompt_idx on public.class_prompts (pro
 create index if not exists profiles_class_idx on public.profiles (class_id);
 create index if not exists templates_task_idx on public.sentence_templates (task_type, sort_order);
 
+-- ---------- 5f. GIAO MẪU CÂU THEO LỚP ---------------------------------
+create table if not exists public.class_templates (
+  class_id bigint not null references public.classes (id) on delete cascade,
+  template_id bigint not null references public.sentence_templates (id) on delete cascade,
+  opened_at timestamptz not null default now(),
+  primary key (class_id, template_id)
+);
+create index if not exists class_templates_template_idx on public.class_templates (template_id);
+
 -- ---------- 6. QUYỀN TRUY CẬP ----------------------------------------
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
@@ -205,6 +214,7 @@ alter table public.app_settings   enable row level security;
 alter table public.class_prompts  enable row level security;
 alter table public.submission_feedback enable row level security;
 alter table public.sentence_templates enable row level security;
+alter table public.class_templates enable row level security;
 alter table public.classes        enable row level security;
 alter table public.profiles       enable row level security;
 alter table public.prompts        enable row level security;
@@ -251,7 +261,18 @@ create policy "class_prompts_teacher_write" on public.class_prompts for all to a
 
 -- sentence_templates
 drop policy if exists "templates_select" on public.sentence_templates;
-create policy "templates_select" on public.sentence_templates for select to authenticated using (true);
+create policy "templates_select" on public.sentence_templates for select to authenticated
+  using (
+    public.is_teacher()
+    or exists (select 1 from public.class_templates ct
+               where ct.template_id = sentence_templates.id and ct.class_id = public.my_class_id())
+  );
+drop policy if exists "class_templates_select" on public.class_templates;
+create policy "class_templates_select" on public.class_templates for select to authenticated
+  using (public.is_teacher() or class_id = public.my_class_id());
+drop policy if exists "class_templates_teacher_write" on public.class_templates;
+create policy "class_templates_teacher_write" on public.class_templates for all to authenticated
+  using (public.is_teacher()) with check (public.is_teacher());
 drop policy if exists "templates_teacher_write" on public.sentence_templates;
 create policy "templates_teacher_write" on public.sentence_templates for all to authenticated
   using (public.is_teacher()) with check (public.is_teacher());
