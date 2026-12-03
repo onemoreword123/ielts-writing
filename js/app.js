@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612031203';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612031543';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612031203';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612031203';
+} from './core.js?v=202612031543';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612031543';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -1613,18 +1613,22 @@ async function viewResult(ctx) {
           </div>`).join('')}
         <div class="band-tile overall"><div class="label">Overall</div><div class="value">${fmtBand(s.band_overall)}</div></div>
       </div>
-      ${s.teacher_comment ? `<div class="card" style="margin-top:16px"><h3>💬 Nhận xét của giáo viên</h3>${richTextHTML(s.teacher_comment)}</div>` : ''}
     ` : '<div class="info-box">⏳ Bài của bạn đang chờ giáo viên chấm. Trong lúc chờ, bạn có thể đọc bài mẫu bên dưới.</div>'}
 
-    <details class="card" style="margin-top:16px">
-      <summary><strong>Đề bài</strong></summary>
-      <div class="prompt-text" style="margin-top:10px">${esc(p.prompt || '')}</div>
-      ${promptVisualHTML(p)}
-    </details>
-    ${brainstormViewHTML(s.brainstorm)}
+    <div class="write-layout result-layout" style="margin-top:16px">
+    <aside class="prompt-pane">
+      <div class="card">
+        <div class="row between"><h3 style="margin:0">📄 Đề bài</h3><span class="small muted">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}${p.category ? ' · ' + esc(p.category) : ''}</span></div>
+        <div class="prompt-text" style="margin-top:10px">${esc(p.prompt || '')}</div>
+        ${promptVisualHTML(p)}
+      </div>
+      ${brainstormViewHTML(s.brainstorm)}
+    </aside>
+    <div class="result-main">
+    ${graded && s.teacher_comment ? `<div class="card"><h3>💬 Nhận xét của giáo viên</h3>${richTextHTML(s.teacher_comment)}</div>` : ''}
 
     ${graded && fbRows ? `
-    <div class="card" style="margin-top:16px">
+    <div class="card">
       <div class="row between" style="margin-bottom:6px">
         <h2 style="margin:0">✍️ Bài chữa chi tiết</h2>
         <div class="tabs" id="fbtabs" style="margin:0"><button class="active" data-v="fb">Bài chữa</button><button data-v="orig">Bài gốc</button></div>
@@ -1633,7 +1637,7 @@ async function viewResult(ctx) {
       <div id="fb-view">${feedbackHTML(fbRows)}</div>
       <div id="fb-orig" class="essay-view" hidden>${esc(s.content)}</div>
     </div>` : `
-    <div class="grade-layout" style="margin-top:16px">
+    <div class="grade-layout stack">
       <div>
         <div class="row between" style="margin-bottom:8px">
           <h2 style="margin:0">Bài viết của bạn</h2>
@@ -1654,17 +1658,19 @@ async function viewResult(ctx) {
     </div>`}
 
     ${graded && s.corrected_html ? `
-      <div class="card" style="margin-top:16px">
+      <div class="card" id="corrected-card">
         <h2 style="margin-top:0">✅ Bài đã sửa hoàn chỉnh</h2>
         <p class="small muted" style="margin-top:-4px">Bản giáo viên đã sửa toàn bộ. So sánh với bài của bạn để thấy cách viết tốt hơn.</p>
         <div class="corrected-full">${richTextHTML(s.corrected_html)}</div>
       </div>` : ''}
 
     ${ans?.model_answer ? `
-      <details class="card" style="margin-top:20px" ${graded ? '' : 'open'}>
+      <details class="card" ${graded ? '' : 'open'}>
         <summary><strong>📘 Bài mẫu tham khảo</strong></summary>
         <div class="model-answer" style="margin-top:12px">${esc(ans.model_answer)}</div>
-      </details>` : ''}`;
+      </details>` : ''}
+    </div>
+    </div>`;
 
   paintBrainstormView($app, s.brainstorm);
   if (graded && fbRows) {

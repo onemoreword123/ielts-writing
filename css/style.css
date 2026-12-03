@@ -557,3 +557,11 @@ table.dt td.cell.sel { background: #fde68a; outline: 2.5px solid #ea580c; outlin
 .rich-ed p, .rich-view p { margin: 0 0 8px; }
 .rich-view { line-height: 1.65; }
 .corrected-full .rich-view { font-size: 1.05rem; line-height: 1.8; }
+
+/* ---------- Trang kết quả: đề bên trái, bài chữa bên phải ---------- */
+.result-layout .prompt-pane .card { margin: 0; }
+.result-layout .prompt-pane .bs-view-card { margin-top: 12px !important; }
+.result-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.result-main > .card, .result-main > details.card { margin: 0; }
+.grade-layout.stack { grid-template-columns: 1fr; }
+.grade-layout.stack .grade-side { position: static; max-height: none; }
