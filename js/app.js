@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612021721';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612030906';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612021721';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612021721';
+} from './core.js?v=202612030906';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612030906';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -641,15 +641,18 @@ function pieSVG(chart, { interactive = false } = {}) {
 }
 
 // ---------- Bảng số liệu ----------
-const fmtCell = (v, chart) => Number(v).toFixed(chart.decimals || 0);
+// decimals = null → hiện số đúng như nhập (33 và 43.6); có decimals → cố định số lẻ (38.0)
+const fmtCell = (v, chart) => (chart.decimals === null || chart.decimals === undefined
+  ? String(+Number(v).toFixed(2)) : Number(v).toFixed(chart.decimals));
+const pctSuffix = (chart) => (chart.unit === '%' ? '%' : '');
 function tableChartHTML(chart, { interactive = false } = {}) {
   return `<div class="data-tables ${interactive ? 'interactive' : ''}">${chart.series.map((t, ti) => `
     ${t.name ? `<div class="dt-title">${esc(t.name)}</div>` : ''}
     <table class="dt">
       <thead><tr><th>${esc(chart.rowLabel || 'Country')}</th>${t.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
       <tbody>${t.rows.map((r, ri) => `<tr class="${isAverageRow(r.name) ? 'avg' : ''}"><td class="rh">${esc(r.name)}</td>${r.values.map((v, ci) =>
-        `<td class="cell" data-cell="${ti}:${ri}:${ci}" title="${esc(`${r.name} · ${t.columns[ci]}: ${fmtCell(v, chart)} ${chart.unit || ''}`)}">${fmtCell(v, chart)}</td>`).join('')}</tr>`).join('')}</tbody>
-    </table>`).join('')}${chart.unit ? `<div class="small muted" style="text-align:right">Đơn vị: ${esc(chart.unit)}</div>` : ''}</div>`;
+        `<td class="cell" data-cell="${ti}:${ri}:${ci}" title="${esc(`${r.name} · ${t.columns[ci]}: ${fmtCell(v, chart)}${pctSuffix(chart) || ' ' + (chart.unit || '')}`)}">${fmtCell(v, chart)}${pctSuffix(chart)}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table>`).join('')}${chart.unit && chart.unit !== '%' ? `<div class="small muted" style="text-align:right">Đơn vị: ${esc(chart.unit)}</div>` : ''}</div>`;
 }
 
 function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
@@ -657,9 +660,15 @@ function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
   const t = chart.series[ti];
   const row = t.rows[ri];
   const col = t.columns[ci];
-  const u = chart.unit ? ' ' + esc(chart.unit) : '';
-  const f = (v) => fmtCell(v, chart);
-  const diff = (x, who = '') => { const d = +(a.value - x).toFixed(chart.decimals || 0); return d === 0 ? 'bằng nhau' : `${who}${d > 0 ? 'cao hơn' : 'thấp hơn'} ${f(Math.abs(d))}`; };
+  const u = chart.unit === '%' ? '%' : chart.unit ? ' ' + esc(chart.unit) : '';
+  const f = (v) => fmtCell(v, chart) + (chart.unit === '%' ? '%' : '');
+  const diff = (x, who = '') => {
+    const dd = chart.decimals === null || chart.decimals === undefined ? 1 : chart.decimals;
+    const d = +(a.value - x).toFixed(dd);
+    if (d === 0) return 'bằng nhau';
+    const amt = `${+Math.abs(d).toFixed(dd)}${chart.unit === '%' ? ' điểm %' : chart.unit ? ' ' + esc(chart.unit) : ''}`;
+    return `${who}${d > 0 ? 'cao hơn' : 'thấp hơn'} ${amt}`;
+  };
   // Tên ngắn cho bảng khác: lấy phần chữ khác biệt (vd "part-time")
   const shortName = (other) => {
     const mine = new Set(t.name.toLowerCase().split(/\s+/));
@@ -676,7 +685,7 @@ function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
       : a.isBottom ? `<span class="trend-badge trough">Thấp nhất cột ${esc(col)}</span>`
         : `<span class="trend-badge none">Xếp ${a.rank}/${a.total} cột ${esc(col)}</span>`;
   return `
-    <div class="panel-head">${badge} <strong>${esc(row.name)}</strong> <span class="muted">${esc(col)}: <b>${f(a.value)}${u}</b></span></div>
+    <div class="panel-head">${badge} <strong>${esc(row.name)}</strong> <span class="muted">${esc(col)}: <b>${f(a.value)}${chart.unit === '%' ? '' : u}</b></span></div>
     ${t.name && chart.series.length > 1 ? `<div class="small muted" style="margin:-4px 0 6px">${esc(t.name)}</div>` : ''}
     <div class="data-chips">
       ${a.otherCols.map((o) => `<span>${esc(o.name)}: <b>${f(o.value)}</b> (${diff(o.value, esc(col) + ' ')})</span>`).join('')}

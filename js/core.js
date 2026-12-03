@@ -254,7 +254,8 @@ function parseTableText(lines) {
   const chart = { type: 'table', title: '', unit: '', decimals: 0, series: [] };
   let columns = [];
   let cur = null;
-  const dec = (v) => ((v.split('.')[1] || '').length);
+  const dec = (v) => ((v.replace(/[%$]/g, '').split('.')[1] || '').length);
+  const seenDec = new Set();
   for (const line of lines) {
     if (line.startsWith('#')) {
       cur = { name: line.replace(/^#+\s*/, ''), columns: [...columns], rows: [] };
@@ -279,12 +280,16 @@ function parseTableText(lines) {
     const values = raw.map((v) => {
       const n = Number(v.replace(/[%$]/g, '').replace(/,/g, ''));
       if (!Number.isFinite(n)) throw new Error(`Không đọc được giá trị "${v}" của ${parts[0]}.`);
+      if (seenDec.size && !seenDec.has(dec(v))) chart.mixed = true;
+      seenDec.add(dec(v));
       chart.decimals = Math.max(chart.decimals, dec(v));
       return n;
     });
     cur.rows.push({ name: parts[0], values });
   }
   if (!chart.series.length) throw new Error('Chưa có dòng số liệu nào (vd: Greece | 39.9, 42.5).');
+  if (chart.mixed) chart.decimals = null; // vừa có 33 vừa có 43.6 → hiện đúng như nhập
+  delete chart.mixed;
   chart.series.forEach((t) => {
     if (!t.columns.length) throw new Error('Thiếu dòng "Cột: …" (vd: Cột: Women, Men).');
     t.rows.forEach((r) => { if (r.values.length !== t.columns.length) throw new Error(`${r.name} có ${r.values.length} giá trị nhưng bảng có ${t.columns.length} cột.`); });
@@ -302,7 +307,7 @@ export function formatChartText(chart) {
       const c = t.columns.join(', ');
       if (c !== cols) { out.push(`Cột: ${c}`); cols = c; }
       out.push(`# ${t.name}`);
-      t.rows.forEach((r) => out.push(`${r.name} | ${r.values.map((v) => Number(v).toFixed(chart.decimals || 0)).join(', ')}`));
+      t.rows.forEach((r) => out.push(`${r.name} | ${r.values.map((v) => (chart.decimals === null || chart.decimals === undefined ? String(v) : Number(v).toFixed(chart.decimals))).join(', ')}`));
     });
     return out.join('\n');
   }
