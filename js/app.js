@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612031114';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612031203';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612031114';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612031114';
+} from './core.js?v=202612031203';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612031203';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -1103,6 +1103,64 @@ function paintBrainstormView(root, bs) {
   card.addEventListener('toggle', () => { if (card.open) paint(); });
 }
 
+// =====================================================================
+//  Ô SOẠN THẢO CÓ ĐỊNH DẠNG (nhận xét giáo viên, bài sửa hoàn chỉnh)
+// =====================================================================
+const RICH_COLORS = [['#dc2626', 'Đỏ'], ['#2563eb', 'Xanh dương'], ['#16a34a', 'Xanh lá'], ['#ea580c', 'Cam'], ['#9333ea', 'Tím'], ['#1f2937', 'Đen']];
+const looksRich = (t) => /<(p|b|i|u|s|strike|span|mark|br)\b/i.test(t || '');
+// Hiển thị an toàn: HTML được lọc lại; chữ thường giữ xuống dòng
+function richTextHTML(t) {
+  if (!t) return '';
+  return looksRich(t) ? `<div class="rich-view">${cleanPaste(t)}</div>` : `<div class="rich-view" style="white-space:pre-wrap">${esc(t)}</div>`;
+}
+function richBoxHTML(id, value, placeholder, { tall = false } = {}) {
+  const init = !value ? '' : looksRich(value) ? cleanPaste(value) : esc(value).replace(/\n/g, '<br>');
+  return `
+    <div class="rich-box" data-rich="${id}">
+      <div class="rich-toolbar">
+        <button type="button" data-rc="bold" title="In đậm (Ctrl+B)"><b>B</b></button>
+        <button type="button" data-rc="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>
+        <button type="button" data-rc="underline" title="Gạch chân (Ctrl+U)"><u>U</u></button>
+        <button type="button" data-rc="strikeThrough" title="Gạch ngang"><s>S</s></button>
+        <span class="bs-sep"></span>
+        ${RICH_COLORS.map(([c, n]) => `<button type="button" class="bs-color" data-rcolor="${c}" title="Chữ ${n}" style="--c:${c}"></button>`).join('')}
+        <button type="button" data-rc="hilite" title="Tô vàng"><mark>Tô</mark></button>
+        <button type="button" data-rc="insertUnorderedList" title="Gạch đầu dòng">• List</button>
+        <button type="button" data-rc="removeFormat" title="Xoá định dạng">⌫</button>
+      </div>
+      <div class="rich-ed ${tall ? 'tall' : ''}" id="${id}" contenteditable="true" spellcheck="false" data-ph="${esc(placeholder)}">${init}</div>
+    </div>`;
+}
+function bindRichBox(id, onInput) {
+  const ed = document.getElementById(id);
+  if (!ed) return;
+  const box = ed.closest('.rich-box');
+  const exec = (cmd, val) => { ed.focus(); document.execCommand('styleWithCSS', false, cmd === 'hiliteColor' || cmd === 'foreColor'); document.execCommand(cmd, false, val); onInput?.(); };
+  box.querySelectorAll('[data-rc],[data-rcolor]').forEach((b) => {
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', () => {
+      if (b.dataset.rcolor) exec('foreColor', b.dataset.rcolor);
+      else if (b.dataset.rc === 'hilite') exec('hiliteColor', '#fef08a');
+      else exec(b.dataset.rc, null);
+    });
+  });
+  ed.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const html = cleanPaste(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'));
+    document.execCommand('insertHTML', false, html);
+    onInput?.();
+  });
+  ed.addEventListener('input', () => onInput?.());
+}
+// Lấy HTML sạch để lưu ('' nếu trống)
+function richValue(id) {
+  const ed = document.getElementById(id);
+  if (!ed || !ed.textContent.trim()) return '';
+  const tmp = document.createElement('div');
+  tmp.innerHTML = ed.innerHTML.replace(/<li[^>]*>/gi, '<p>• ').replace(/<\/li>/gi, '</p>');
+  return cleanHTML(tmp);
+}
+
 async function viewWrite(ctx) {
   const promptId = Number(ctx.params[0]);
   let rev = ctx.query.get('rev') ? Number(ctx.query.get('rev')) : null;
@@ -1555,7 +1613,7 @@ async function viewResult(ctx) {
           </div>`).join('')}
         <div class="band-tile overall"><div class="label">Overall</div><div class="value">${fmtBand(s.band_overall)}</div></div>
       </div>
-      ${s.teacher_comment ? `<div class="card" style="margin-top:16px"><h3>💬 Nhận xét của giáo viên</h3><div style="white-space:pre-wrap">${esc(s.teacher_comment)}</div></div>` : ''}
+      ${s.teacher_comment ? `<div class="card" style="margin-top:16px"><h3>💬 Nhận xét của giáo viên</h3>${richTextHTML(s.teacher_comment)}</div>` : ''}
     ` : '<div class="info-box">⏳ Bài của bạn đang chờ giáo viên chấm. Trong lúc chờ, bạn có thể đọc bài mẫu bên dưới.</div>'}
 
     <details class="card" style="margin-top:16px">
@@ -1594,6 +1652,13 @@ async function viewResult(ctx) {
           <div id="errlist"></div>` : ''}
       </div>
     </div>`}
+
+    ${graded && s.corrected_html ? `
+      <div class="card" style="margin-top:16px">
+        <h2 style="margin-top:0">✅ Bài đã sửa hoàn chỉnh</h2>
+        <p class="small muted" style="margin-top:-4px">Bản giáo viên đã sửa toàn bộ. So sánh với bài của bạn để thấy cách viết tốt hơn.</p>
+        <div class="corrected-full">${richTextHTML(s.corrected_html)}</div>
+      </div>` : ''}
 
     ${ans?.model_answer ? `
       <details class="card" style="margin-top:20px" ${graded ? '' : 'open'}>
@@ -1910,6 +1975,11 @@ async function viewGrade(ctx) {
           <div class="info-box" style="margin:0 0 10px">🖱️ <strong>Bôi đen</strong> một từ/câu trong bài để đánh dấu lỗi. Bấm vào chỗ đã tô màu để xem lỗi.</div>
           <div class="essay-view selectable" id="essay"></div>
         </div>
+        <div class="card" style="margin-top:16px">
+          <div class="row between"><h3 style="margin:0">✅ Bài đã sửa hoàn chỉnh (bản full)</h3><span class="small muted">Không bắt buộc</span></div>
+          <p class="small muted" style="margin:4px 0 8px">Dán toàn bộ bài đã sửa (từ Word / Google Docs, giữ màu, đậm, nghiêng, gạch ngang) hoặc gõ trực tiếp. Học sinh sẽ thấy bản này sau khi bạn trả bài.</p>
+          ${richBoxHTML('corrected-full', s.corrected_html, '📋 Bấm vào đây rồi Ctrl + V để dán bản đã sửa hoàn chỉnh…', { tall: true })}
+        </div>
         ${brainstormViewHTML(s.brainstorm)}
         <div class="card" style="margin-top:16px">
           <h3>Giám sát quá trình viết</h3>
@@ -1970,7 +2040,7 @@ async function viewGrade(ctx) {
           <div class="field" style="margin-top:10px"><label>Overall (tự tính, có thể chỉnh)</label>
             <select id="band-overall">${bandOpts(s.band_overall)}</select></div>
           <div class="field"><label>Nhận xét chung</label>
-            <textarea id="comment" rows="5" placeholder="Điểm mạnh, điểm cần cải thiện, lời khuyên cho bài sau…">${esc(s.teacher_comment)}</textarea></div>
+            ${richBoxHTML('comment', s.teacher_comment, 'Điểm mạnh, điểm cần cải thiện, lời khuyên cho bài sau… (dán từ Word giữ nguyên định dạng)')}</div>
           <div class="row" style="margin-top:12px">
             <button class="btn ghost" id="save-draft">Lưu tạm</button>
             <button class="btn orange" id="finish">${s.status === 'graded' ? 'Cập nhật bài đã trả' : 'Hoàn thành & trả bài'}</button>
@@ -2099,6 +2169,8 @@ async function viewGrade(ctx) {
 
   // ===== Chữa trực tiếp =====
   paintBrainstormView($app, s.brainstorm);
+  bindRichBox('comment');
+  bindRichBox('corrected-full');
   const ed = document.getElementById('ed');
   const edWrap = document.getElementById('ed-wrap');
   const edFloat = document.getElementById('ed-float');
@@ -2321,11 +2393,17 @@ async function viewGrade(ctx) {
     const upd = {
       band_ta: vals[0], band_cc: vals[1], band_lr: vals[2], band_gra: vals[3],
       band_overall: overallEl.value === '' ? null : Number(overallEl.value),
-      teacher_comment: document.getElementById('comment').value,
+      teacher_comment: richValue('comment'),
+      corrected_html: richValue('corrected-full') || null,
     };
     if (finish) { upd.status = 'graded'; upd.graded_at = new Date().toISOString(); }
     if (!(await saveFeedback())) return;
-    const { error: err } = await sb.from('submissions').update(upd).eq('id', id);
+    let { error: err } = await sb.from('submissions').update(upd).eq('id', id);
+    if (err && /corrected_html/.test(err.message)) {
+      delete upd.corrected_html; // CSDL chưa có cột → lưu phần còn lại
+      ({ error: err } = await sb.from('submissions').update(upd).eq('id', id));
+      if (!err) toast('Chưa lưu được bản sửa hoàn chỉnh: CSDL thiếu cột corrected_html.', 'warn', 8000);
+    }
     if (err) { toast('Không lưu được: ' + err.message, 'error'); return; }
     toast(finish ? '✅ Đã trả bài cho học sinh' : 'Đã lưu tạm', 'ok');
     if (finish) location.hash = '#/t/queue';

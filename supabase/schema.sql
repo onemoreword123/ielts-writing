@@ -191,6 +191,8 @@ create index if not exists templates_task_idx on public.sentence_templates (task
 
 -- Ô brainstorm (Task 1): chữ có định dạng + nét vẽ
 alter table public.submissions add column if not exists brainstorm jsonb;
+-- Bản bài đã sửa hoàn chỉnh (HTML có định dạng) giáo viên dán vào
+alter table public.submissions add column if not exists corrected_html text;
 
 -- ---------- 5f. GIAO MẪU CÂU THEO LỚP ---------------------------------
 create table if not exists public.class_templates (
