@@ -535,3 +535,11 @@ table.dt td.cell.sel { background: #fde68a; outline: 2.5px solid #ea580c; outlin
 .bs-inner.drawing .bs-ink { pointer-events: auto; touch-action: none; cursor: crosshair; }
 .bs-inner.erasing .bs-ink { cursor: cell; }
 .bs-wrap.ro { height: auto; max-height: none; resize: none; border: 1px solid var(--line); border-radius: 10px; background: #fffdf5; margin-top: 10px; overflow-x: auto; }
+/* ---------- Biểu đồ cột ---------- */
+.bar-chart { background: #fff; border: 1px solid var(--line); border-radius: 10px; width: 100%; height: auto; display: block; }
+.bar-chart .ax { font-size: 13px; fill: #57534e; font-weight: 700; }
+.bar-chart .lbl { font-size: 14px; fill: #44281c; font-weight: 800; }
+.bar-chart .bar { transition: filter .12s; }
+.bar-chart.interactive .bar { cursor: pointer; }
+.bar-chart.interactive .bar:hover { filter: brightness(1.08) saturate(1.1); }
+.bar-chart .bar.sel { stroke: #111; stroke-width: 2.5; }

@@ -177,7 +177,7 @@ export function niceStep(range, target = 6) {
 //   USA | #222222 | 1940: 9, 1960: 10, 1980: 15
 export function parseChartText(text) {
   const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
-  if (lines.some((l) => /^(loại|loai|type)\s*:\s*(table|bảng|bang)/i.test(l) || /^(cột|cot|columns?)\s*:/i.test(l))) return parseTableText(lines);
+  if (lines.some((l) => /^(loại|loai|type)\s*:\s*(table|bảng|bang|bar|cột|cot)/i.test(l) || /^(cột|cot|columns?)\s*:/i.test(l))) return parseTableText(lines);
   if (lines.some((l) => /^(nhóm|nhom|groups?)\s*:/i.test(l) || /^(loại|loai|type)\s*:\s*(pie|tròn|tron)/i.test(l))) return parsePieText(lines);
   const chart = { type: 'line', title: '', unit: '', series: [] };
   for (const line of lines) {
@@ -262,9 +262,16 @@ function parseTableText(lines) {
       chart.series.push(cur);
       continue;
     }
-    const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit|loại|loai|type|cột|cot|columns?)\s*:\s*(.*)$/i);
+    const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit|loại|loai|type|cột|cot|columns?|hiển thị|hien thi|display|màu|mau|colors?|chiều|chieu)\s*:\s*(.*)$/i);
     if (meta) {
       const k = meta[1].toLowerCase();
+      if (/^(loại|loai|type)$/.test(k) && /bar|cột|cot/i.test(meta[2])) chart.display = 'bar';
+      if (/^(hiển thị|hien thi|display)$/.test(k) && /bar|cột|cot/i.test(meta[2])) chart.display = 'bar';
+      if (/^(chiều|chieu)$/.test(k)) chart.orientation = /dọc|doc|vertical/i.test(meta[2]) ? 'vertical' : 'horizontal';
+      if (/^(màu|mau|color|colors)$/.test(k)) {
+        chart.colors = {};
+        meta[2].split(',').forEach((x) => { const m = x.trim().match(/^(.*\S)\s+(#[0-9a-f]{3,8})$/i); if (m) chart.colors[m[1]] = m[2]; });
+      }
       if (/^(tiêu đề|tieu de|title)$/.test(k)) chart.title = meta[2].trim();
       else if (/^(đơn vị|don vi|unit)$/.test(k)) chart.unit = meta[2].trim();
       else if (/^(cột|cot|column|columns)$/.test(k)) {
@@ -299,14 +306,18 @@ function parseTableText(lines) {
 
 export function formatChartText(chart) {
   if (chart && chart.type === 'table') {
-    const out = ['Loại: table'];
+    const out = [chart.display === 'bar' ? 'Loại: bar' : 'Loại: table'];
+    if (chart.display === 'bar') {
+      out.push(`Chiều: ${chart.orientation === 'vertical' ? 'dọc' : 'ngang'}`);
+      if (chart.colors && Object.keys(chart.colors).length) out.push(`Màu: ${Object.entries(chart.colors).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    }
     if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
     if (chart.unit) out.push(`Đơn vị: ${chart.unit}`);
     let cols = '';
     chart.series.forEach((t) => {
       const c = t.columns.join(', ');
       if (c !== cols) { out.push(`Cột: ${c}`); cols = c; }
-      out.push(`# ${t.name}`);
+      if (t.name || chart.series.length > 1) out.push(`# ${t.name}`);
       t.rows.forEach((r) => out.push(`${r.name} | ${r.values.map((v) => (chart.decimals === null || chart.decimals === undefined ? String(v) : Number(v).toFixed(chart.decimals))).join(', ')}`));
     });
     return out.join('\n');
