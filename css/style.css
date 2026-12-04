@@ -595,3 +595,12 @@ table.dt td.cell.sel { background: #fde68a; outline: 2.5px solid #ea580c; outlin
 .view-switch button.active { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .view-switch button[data-pv="chart"]:not(.active) { color: #c2410c; }
 .pv-hint { margin-top: 6px; }
+
+/* ---------- Chống sao chép (học sinh) ---------- */
+body.no-copy { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.no-copy textarea, body.no-copy input, body.no-copy [contenteditable="true"], body.no-copy .own-writing { -webkit-user-select: text; user-select: text; }
+body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
+@media print {
+  body.no-copy > * { display: none !important; }
+  body.no-copy::after { content: "Không thể in trang này."; display: block; padding: 40px; font-size: 20px; }
+}

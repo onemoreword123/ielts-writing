@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041138';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041449';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041138';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041138';
+} from './core.js?v=202612041449';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041449';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -250,7 +250,10 @@ let pillTimer = null;
 async function refreshPastePill() {
   const pill = document.getElementById('paste-pill');
   if (!pill) return;
-  if (!state.profile || state.profile.role !== 'teacher') { pill.hidden = true; return; }
+  if (!state.profile || state.profile.role !== 'teacher') {
+    pill.hidden = true;
+    return;
+  }
   pill.hidden = false;
   const { until, error } = await fetchPasteSetting();
   pill.dataset.until = String(until);
@@ -304,6 +307,7 @@ async function openPasteControl() {
 }
 
 function renderNav() {
+  document.body.classList.toggle('no-copy', state.profile?.role === 'student');
   if (!state.user || !state.profile) { $topbar.hidden = true; return; }
   $topbar.hidden = false;
   document.getElementById('user-name').textContent =
@@ -322,6 +326,43 @@ document.getElementById('logout').addEventListener('click', async () => {
   await sb.auth.signOut();
   location.hash = '#/';
 });
+
+// =====================================================================
+//  CHỐNG SAO CHÉP (chỉ với học sinh): học sinh chỉ copy được bài viết của chính mình
+//  (ô viết bài, ô brainstorm, "Bài gốc"). Nội dung giáo viên đăng (đề, mẫu câu, bài mẫu,
+//  nhận xét…) thì chặn bôi đen, Ctrl+C / X, chuột phải, kéo thả, in / lưu trang.
+//  Không chặn được chụp màn hình: đây là rào cản, không phải bảo mật tuyệt đối.
+// =====================================================================
+const OWN = 'textarea, input, [contenteditable="true"], .own-writing';
+const isStudent = () => state.profile?.role === 'student';
+const inOwn = (node) => !!(node && (node.nodeType === 1 ? node : node.parentElement)?.closest(OWN));
+// Vùng đang chọn có nằm trọn trong bài của học sinh không
+function selectionIsOwn(target) {
+  if (target?.closest?.('textarea, input')) return true;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return inOwn(target);
+  return inOwn(sel.anchorNode) && inOwn(sel.focusNode);
+}
+let copyToastAt = 0;
+const copyWarn = () => {
+  if (Date.now() - copyToastAt < 3000) return;
+  copyToastAt = Date.now();
+  toast('🔒 Chỉ được sao chép bài viết của chính bạn.', 'warn', 2500);
+};
+['copy', 'cut'].forEach((ev) => document.addEventListener(ev, (e) => {
+  if (!isStudent() || selectionIsOwn(e.target)) return;
+  e.preventDefault();
+  e.clipboardData?.setData('text/plain', '');
+  copyWarn();
+}, true));
+document.addEventListener('contextmenu', (e) => { if (isStudent() && !inOwn(e.target)) { e.preventDefault(); copyWarn(); } }, true);
+document.addEventListener('dragstart', (e) => { if (isStudent() && !inOwn(e.target)) e.preventDefault(); }, true);
+document.addEventListener('keydown', (e) => {
+  if (!isStudent() || !(e.ctrlKey || e.metaKey)) return;
+  const k = e.key.toLowerCase();
+  if (['p', 's', 'u'].includes(k) || (k === 'a' && !inOwn(e.target))) { e.preventDefault(); copyWarn(); }
+}, true);
+window.addEventListener('beforeprint', () => { if (isStudent()) copyWarn(); });
 
 function viewAuth() {
   $app.innerHTML = `
@@ -369,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612041138');
+const loadTeacher = () => import('./teacher.js?v=202612041449');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -1105,7 +1146,7 @@ function brainstormViewHTML(bs) {
     <details class="card bs-view-card" style="margin-top:16px">
       <summary><strong>🧠 Brainstorming space</strong></summary>
       <div class="bs-wrap ro"><div class="bs-inner" style="width:${Math.max(200, Number(bs.w) || 600)}px;min-height:${Math.max(60, Number(bs.h) || 150)}px">
-        <div class="bs-ed">${cleanPaste(String(bs.html || ''))}</div><canvas class="bs-ink"></canvas></div></div>
+        <div class="bs-ed own-writing">${cleanPaste(String(bs.html || ''))}</div><canvas class="bs-ink"></canvas></div></div>
     </details>`;
 }
 function paintBrainstormView(root, bs) {
@@ -1695,7 +1736,7 @@ async function viewResult(ctx) {
       </div>
       ${feedbackLegendHTML()}
       <div id="fb-view">${feedbackHTML(fbRows)}</div>
-      <div id="fb-orig" class="essay-view" hidden>${esc(s.content)}</div>
+      <div id="fb-orig" class="essay-view own-writing" hidden>${esc(s.content)}</div>
     </div>` : `
     <div class="grade-layout stack">
       <div>
