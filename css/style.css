@@ -604,3 +604,14 @@ body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
   body.no-copy > * { display: none !important; }
   body.no-copy::after { content: "Không thể in trang này."; display: block; padding: 40px; font-size: 20px; }
 }
+/* ---------- Xem trực tiếp ---------- */
+.live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 0 rgba(220,38,38,.6); animation: livePulse 1.6s infinite; vertical-align: middle; margin-right: 6px; }
+.live-dot.idle { background: #a8a29e; animation: none; }
+@keyframes livePulse { 0% { box-shadow: 0 0 0 0 rgba(220,38,38,.55); } 70% { box-shadow: 0 0 0 7px rgba(220,38,38,0); } 100% { box-shadow: 0 0 0 0 rgba(220,38,38,0); } }
+.live-banner { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; border-radius: 10px; padding: 8px 12px; font-weight: 700; margin-bottom: 10px; }
+.live-notes { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.live-note { white-space: pre-wrap; line-height: 1.5; }
+.live-status { font-weight: 700; font-size: 14px; background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+.live-stats { display: flex; gap: 18px; flex-wrap: wrap; font-weight: 700; margin: -6px 0 14px; color: #44403c; }
+.live-stats .over { color: #dc2626; }
+.lv-ta { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-family: var(--serif); font-size: 1.05rem; line-height: 1.75; resize: vertical; }

@@ -2,15 +2,15 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041449';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612041449';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041523';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612041523';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612041449';
+} from './feedback.js?v=202612041523';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich,
-} from './app.js?v=202612041449';
+} from './app.js?v=202612041523';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -1801,4 +1801,189 @@ export async function viewTemplates(ctx) {
     toast('Đã xoá', 'ok');
     route();
   }));
+}
+
+// =====================================================================
+//  ĐANG VIẾT: danh sách học sinh đang làm bài + xem / sửa / nhắn trực tiếp
+// =====================================================================
+const mmss = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+const LIVE_FRESH_MS = 90 * 1000; // không thấy tín hiệu quá 90 giây → coi như đã rời trang
+
+export async function viewLive(ctx) {
+  $app.innerHTML = `
+    <div class="page-head"><div><h1>🔴 Đang viết</h1>
+      <p class="muted">Học sinh đang làm bài ngay lúc này. Bấm <strong>👀 Xem trực tiếp</strong> để theo dõi từng chữ, sửa bài hoặc nhắn cho học sinh. Học sinh sẽ thấy dòng "Giáo viên đang xem".</p></div>
+      <span class="small muted" id="live-upd"></span></div>
+    <div class="card" id="live-list"><div class="empty">Đang tải…</div></div>`;
+  const [profiles, classes, prompts] = await Promise.all([
+    fetchAll(() => sb.from('profiles').select('id, full_name, username, class_id').eq('role', 'student')),
+    fetchAll(() => sb.from('classes').select('id, code')).catch(() => []),
+    fetchAll(() => sb.from('prompts').select('id, title, task_type')),
+  ]);
+  if (!ctx.alive()) return;
+  const prof = Object.fromEntries(profiles.map((x) => [x.id, x]));
+  const code = Object.fromEntries(classes.map((c) => [c.id, c.code]));
+  const pr = Object.fromEntries(prompts.map((x) => [x.id, x]));
+  const load = async () => {
+    const { data, error } = await sb.from('live_sessions').select('*').order('started_at', { ascending: false });
+    if (!ctx.alive()) return;
+    const box = document.getElementById('live-list');
+    if (error) {
+      box.innerHTML = `<div class="error-box">Chưa dùng được tính năng này: cơ sở dữ liệu chưa có bảng <code>live_sessions</code>. Hãy chạy đoạn SQL "Xem trực tiếp" trong file schema.sql.<br><span class="small">${esc(error.message)}</span></div>`;
+      return;
+    }
+    const now = Date.now();
+    const rows = (data || []).filter((r) => now - new Date(r.last_seen).getTime() < LIVE_FRESH_MS);
+    box.innerHTML = rows.length ? `
+      <table class="list"><thead><tr><th>Học sinh</th><th>Lớp</th><th>Đề</th><th>Thời gian viết</th><th>Số từ</th><th>Tín hiệu</th><th></th></tr></thead>
+      <tbody>${rows.map((r) => { const st = prof[r.student_id] || {}; const p = pr[r.prompt_id] || {}; const ago = Math.round((now - new Date(r.last_seen).getTime()) / 1000); return `<tr>
+        <td><strong>${esc(st.full_name || '?')}</strong><div class="small muted">${esc(st.username || '')}</div></td>
+        <td>${esc(code[st.class_id] || '')}</td>
+        <td><span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span> ${esc(p.title || '')}</td>
+        <td>${mmss(r.elapsed_sec)}</td><td>${r.words}</td>
+        <td><span class="live-dot ${ago < 40 ? '' : 'idle'}"></span> <span class="small muted">${ago}s trước</span></td>
+        <td><a class="btn small" href="#/t/live/${r.student_id}">👀 Xem trực tiếp</a></td></tr>`; }).join('')}</tbody></table>`
+      : '<div class="empty">Hiện không có học sinh nào đang viết bài.<br><span class="small muted">Danh sách tự cập nhật mỗi 10 giây.</span></div>';
+    document.getElementById('live-upd').textContent = 'Cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN');
+  };
+  await load();
+  const iv = setInterval(load, 10000);
+  onCleanup(() => clearInterval(iv));
+}
+
+export async function viewLiveWatch(ctx) {
+  const sid = ctx.params[0];
+  const [{ data: st }, { data: ls }] = await Promise.all([
+    sb.from('profiles').select('id, full_name, username, class_id').eq('id', sid).maybeSingle(),
+    sb.from('live_sessions').select('*').eq('student_id', sid).maybeSingle(),
+  ]);
+  if (!ctx.alive()) return;
+  if (!st) { renderError('Không tìm thấy học sinh.'); return; }
+  const { data: p } = ls?.prompt_id ? await sb.from('prompts').select('*').eq('id', ls.prompt_id).maybeSingle() : { data: null };
+  if (!ctx.alive()) return;
+  $app.innerHTML = `
+    <div class="page-head"><div>
+      <div class="row" style="gap:8px;margin-bottom:6px"><span class="live-status" id="lv-status"><span class="live-dot idle"></span> Đang kết nối…</span></div>
+      <h1>👀 ${esc(st.full_name)} <span class="muted" style="font-size:.6em">${esc(st.username || '')}</span></h1></div>
+      <a class="btn ghost" href="#/t/live">← Danh sách đang viết</a></div>
+    <div class="live-stats" id="lv-stats"></div>
+    <div class="write-layout">
+      <aside class="prompt-pane">
+        ${p ? `<div class="card"><h3 style="margin-top:0">📄 ${esc(p.title)}</h3><div class="prompt-text">${esc(p.prompt || '')}</div>${promptVisualHTML(p)}</div>` : ''}
+        <div class="card" style="margin-top:12px">
+          <h3 style="margin-top:0">💬 Nhắn cho học sinh</h3>
+          <textarea id="lv-note" rows="3" placeholder="vd: Overview chưa có xu hướng chính, xem lại nhé! (Enter để gửi, Shift+Enter xuống dòng)"></textarea>
+          <div class="row" style="margin-top:8px"><button class="btn orange small" id="lv-send">Gửi</button><span class="small muted">Học sinh thấy ngay trên trang viết bài.</span></div>
+          <div id="lv-sent" class="live-notes" style="margin-top:10px" hidden></div>
+        </div>
+      </aside>
+      <div>
+        <div class="info-box small" style="margin-bottom:10px">✏️ Bạn có thể <strong>sửa trực tiếp</strong> trong khung dưới đây. Chỗ sửa được gửi sang bài của học sinh sau khoảng nửa giây, đúng vị trí, kể cả khi học sinh đang gõ chỗ khác.</div>
+        <div id="lv-fields"><div class="empty">Đang chờ dữ liệu từ máy học sinh…<br><span class="small muted">Nếu lâu không thấy, có thể học sinh đã nộp bài hoặc rời trang.</span></div></div>
+      </div>
+    </div>`;
+
+  const statusEl = document.getElementById('lv-status');
+  const setStatus = (html) => { statusEl.innerHTML = html; };
+  let fields = []; // [{ el, base, typedAt, timer, pending }]
+  let lastSnapAt = 0;
+  let done = false;
+  try { await sb.realtime?.setAuth?.(); } catch { /* bỏ qua */ }
+  const ch = sb.channel('live:' + sid, { config: { private: true, broadcast: { self: false } } });
+
+  const sendEdit = (i) => {
+    const f = fields[i];
+    f.timer = null;
+    const base = f.base, cur = f.el.value;
+    if (base === cur) return;
+    let a = 0;
+    while (a < base.length && a < cur.length && base[a] === cur[a]) a++;
+    let b = 0;
+    while (b < base.length - a && b < cur.length - a && base[base.length - 1 - b] === cur[cur.length - 1 - b]) b++;
+    ch.send({ type: 'broadcast', event: 'edit', payload: {
+      field: i, from: a, old: base.slice(a, base.length - b), text: cur.slice(a, cur.length - b), ctx: base.slice(Math.max(0, a - 20), a),
+    } });
+    f.base = cur;
+  };
+  const build = (snap) => {
+    const box = document.getElementById('lv-fields');
+    box.innerHTML = snap.fields.map((fd, i) => `
+      <div class="g-part"><div class="g-head"><strong>${esc(fd.label)}</strong><span class="g-wc small muted" data-lwc="${i}"></span></div>
+        <textarea class="lv-ta" data-lf="${i}" rows="${snap.fields.length > 1 ? 5 : 16}" spellcheck="false"></textarea></div>`).join('');
+    fields = snap.fields.map((fd, i) => {
+      const el = box.querySelector(`[data-lf="${i}"]`);
+      const f = { el, base: fd.text, typedAt: 0, timer: null, pending: null };
+      el.value = fd.text;
+      el.addEventListener('input', () => {
+        f.typedAt = Date.now();
+        if (f.timer) clearTimeout(f.timer);
+        f.timer = setTimeout(() => sendEdit(i), 500);
+      });
+      return f;
+    });
+  };
+  const applySnap = (snap) => {
+    if (!snap || !Array.isArray(snap.fields)) return;
+    lastSnapAt = Date.now();
+    if (fields.length !== snap.fields.length) build(snap);
+    snap.fields.forEach((fd, i) => {
+      const f = fields[i];
+      document.querySelector(`[data-lwc="${i}"]`).textContent = countWords(fd.text) + ' từ';
+      // giáo viên đang gõ ở ô này → giữ lại, cập nhật sau khi dừng gõ
+      if (f.timer || Date.now() - f.typedAt < 1500) { f.pending = fd.text; return; }
+      f.pending = null;
+      if (f.el.value === fd.text) { f.base = fd.text; return; }
+      const focused = document.activeElement === f.el;
+      const [s0, s1] = [f.el.selectionStart, f.el.selectionEnd];
+      f.el.value = fd.text; f.base = fd.text;
+      if (focused) f.el.setSelectionRange(Math.min(s0, fd.text.length), Math.min(s1, fd.text.length));
+    });
+    const over = snap.limit && snap.elapsed > snap.limit;
+    document.getElementById('lv-stats').innerHTML = `
+      <span>⏱ ${mmss(snap.elapsed)}${snap.limit ? ` / ${mmss(snap.limit)}` : ''} ${over ? '<b class="over">quá giờ</b>' : ''}</span>
+      <span>📝 ${snap.words} từ</span><span>📋 dán ${snap.paste}</span><span>↗️ rời trang ${snap.tabs}</span>${snap.guided ? '<span>🧩 viết theo khung</span>' : ''}`;
+    if (!done) setStatus('<span class="live-dot"></span> Đang xem trực tiếp');
+  };
+  const sentBox = document.getElementById('lv-sent');
+  const sendNote = () => {
+    const ta = document.getElementById('lv-note');
+    const text = ta.value.trim();
+    if (!text) return;
+    ch.send({ type: 'broadcast', event: 'note', payload: { text } });
+    sentBox.hidden = false;
+    sentBox.insertAdjacentHTML('afterbegin', `<div class="live-note"><span class="small muted">${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span> ${esc(text)}</div>`);
+    ta.value = '';
+    toast('Đã gửi cho học sinh', 'ok', 1800);
+  };
+  document.getElementById('lv-send').addEventListener('click', sendNote);
+  document.getElementById('lv-note').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendNote(); } });
+
+  ch.on('broadcast', { event: 'snap' }, ({ payload }) => applySnap(payload))
+    .on('broadcast', { event: 'submitted' }, ({ payload }) => {
+      done = true;
+      setStatus('✅ Học sinh đã nộp bài');
+      document.getElementById('lv-fields').insertAdjacentHTML('afterbegin', `<div class="info-box" style="margin-bottom:10px">✅ Học sinh vừa nộp bài. <a href="#/t/grade/${Number(payload?.id)}">Mở trang chấm bài →</a></div>`);
+      fields.forEach((f) => { f.el.disabled = true; });
+    })
+    .on('broadcast', { event: 'left' }, () => { if (!done) setStatus('<span class="live-dot idle"></span> Học sinh đã rời trang viết bài (bài nháp vẫn được lưu trên máy học sinh)'); })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') ch.send({ type: 'broadcast', event: 'watch', payload: {} });
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setStatus('⚠️ Không kết nối được kênh trực tiếp (kiểm tra đã chạy SQL "Xem trực tiếp" chưa).');
+    });
+  // nhắc học sinh "vẫn đang xem" + áp các cập nhật bị giữ lại khi giáo viên dừng gõ
+  const iv = setInterval(() => {
+    ch.send({ type: 'broadcast', event: 'watch', payload: {} });
+    if (!done && lastSnapAt && Date.now() - lastSnapAt > 60000) setStatus('<span class="live-dot idle"></span> Chưa thấy học sinh gõ thêm trong 1 phút');
+  }, 10000);
+  const ivFlush = setInterval(() => {
+    fields.forEach((f) => {
+      if (f.pending !== null && !f.timer && Date.now() - f.typedAt >= 1500) { const t = f.pending; f.pending = null; f.el.value = t; f.base = t; }
+    });
+  }, 1000);
+  onCleanup(() => {
+    clearInterval(iv); clearInterval(ivFlush);
+    fields.forEach((f) => { if (f.timer) { clearTimeout(f.timer); sendEdit(fields.indexOf(f)); } });
+    ch.send({ type: 'broadcast', event: 'unwatch', payload: {} });
+    sb.removeChannel(ch);
+  });
 }

@@ -564,3 +564,31 @@ create policy "samples_select" on public.teacher_samples for select to authentic
 drop policy if exists "samples_teacher_write" on public.teacher_samples;
 create policy "samples_teacher_write" on public.teacher_samples for all to authenticated
   using (public.is_teacher()) with check (public.is_teacher());
+
+-- ---------- XEM TRỰC TIẾP (giáo viên xem / sửa / nhắn khi học sinh đang viết) ----------
+create table if not exists public.live_sessions (
+  student_id uuid primary key references auth.users (id) on delete cascade,
+  prompt_id bigint references public.prompts (id) on delete cascade,
+  started_at timestamptz not null default now(),
+  last_seen timestamptz not null default now(),
+  words int not null default 0,
+  elapsed_sec int not null default 0
+);
+alter table public.live_sessions enable row level security;
+grant select, insert, update, delete on public.live_sessions to authenticated;
+grant all on public.live_sessions to service_role;
+drop policy if exists "live_select" on public.live_sessions;
+create policy "live_select" on public.live_sessions for select to authenticated
+  using (public.is_teacher() or student_id = auth.uid());
+drop policy if exists "live_own_write" on public.live_sessions;
+create policy "live_own_write" on public.live_sessions for all to authenticated
+  using (student_id = auth.uid() or public.is_teacher()) with check (student_id = auth.uid());
+-- Kênh realtime riêng 'live:<id học sinh>': chỉ học sinh đó và giáo viên vào được
+drop policy if exists "live_channel_read" on realtime.messages;
+create policy "live_channel_read" on realtime.messages for select to authenticated
+  using ((select realtime.topic()) like 'live:%'
+         and (public.is_teacher() or (select realtime.topic()) = 'live:' || auth.uid()::text));
+drop policy if exists "live_channel_write" on realtime.messages;
+create policy "live_channel_write" on realtime.messages for insert to authenticated
+  with check ((select realtime.topic()) like 'live:%'
+              and (public.is_teacher() or (select realtime.topic()) = 'live:' || auth.uid()::text));

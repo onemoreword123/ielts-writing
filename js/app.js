@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041449';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041523';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041449';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041449';
+} from './core.js?v=202612041523';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041523';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -313,7 +313,7 @@ function renderNav() {
   document.getElementById('user-name').textContent =
     state.profile.full_name + (state.profile.role === 'teacher' ? ' (Giáo viên)' : '');
   const links = state.profile.role === 'teacher'
-    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
+    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/live', '🔴 Đang viết'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
     : [['#/home', 'Đề bài & bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612041449');
+const loadTeacher = () => import('./teacher.js?v=202612041523');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -426,6 +426,8 @@ const routes = [
   [/^#\/t\/students$/, 'teacher', T('viewStudents')],
   [/^#\/t\/stats$/, 'teacher', T('viewClassStats')],
   [/^#\/t\/samples$/, 'teacher', T('viewSamples')],
+  [/^#\/t\/live$/, 'teacher', T('viewLive')],
+  [/^#\/t\/live\/([0-9a-z-]+)$/, 'teacher', T('viewLiveWatch')],
   [/^#\/t\/sample\/(new|\d+)$/, 'teacher', T('viewSampleEdit')],
   [/^#\/sample\/(\d+)$/, 'any', viewSample],
 ];
@@ -1283,6 +1285,7 @@ async function viewWrite(ctx) {
   $app.innerHTML = `
     <div class="ai-banner">🚫 <span><strong>Không dùng AI, Google Dịch hay công cụ sửa lỗi.</strong> Hãy tự viết. Đó là cách duy nhất để tiến bộ.</span></div>
     <div id="paste-banner"></div>
+    <div id="live-box"></div>
     <div class="write-layout">
       <div class="card prompt-pane">
         <div class="row" style="gap:6px;margin-bottom:8px">
@@ -1498,9 +1501,12 @@ async function viewWrite(ctx) {
       }
       updateUI();
       if (++tick % 3 === 0) { d.content = ta.value; saveDraft(key, d); }
+      if (tick % 20 === 0) liveBeat();
     }, 1000);
     updateUI();
     focusEd();
+    liveBeat();
+    liveJoin();
   };
   onCleanup(() => { if (iv) clearInterval(iv); });
   const startBtn = document.getElementById('start-btn');
@@ -1547,9 +1553,13 @@ async function viewWrite(ctx) {
     if (/^insertFrom(Paste|Drop|PasteAsQuotation)/.test(e.inputType || '') && !pasteAllowed()) e.preventDefault();
   }));
   let prevLen = ta.value.length;
+  let teacherEdit = false; // đang áp bản sửa của giáo viên → không tính là dán
   ta.addEventListener('input', (e) => {
     const diff = ta.value.length - prevLen;
-    if (justPasted) {
+    queueSnap();
+    if (teacherEdit) {
+      // bản sửa của giáo viên, không tính là dán
+    } else if (justPasted) {
       justPasted = false;
     } else if (diff > 40 && !/^(history|delete)/.test(e.inputType || '')) {
       d.paste++;
@@ -1557,6 +1567,105 @@ async function viewWrite(ctx) {
     }
     prevLen = ta.value.length;
     updateUI();
+  });
+
+  // ----- XEM TRỰC TIẾP: giáo viên xem / sửa / nhắn trong lúc học sinh viết
+  //  Kênh realtime riêng 'live:<id học sinh>' (chỉ học sinh đó + giáo viên vào được).
+  //  Chỉ gửi nội dung khi giáo viên đang mở xem → không tốn băng thông lúc bình thường.
+  let liveCh = null, watchUntil = 0, snapTimer = null, editToastAt = 0;
+  const liveBox = document.getElementById('live-box');
+  const liveFields = () => (parts.length
+    ? parts.map((x) => ({ label: x.closest('.g-part').querySelector('.g-head strong').textContent, text: x.value }))
+    : [{ label: 'Bài viết', text: ta.value }]);
+  const renderLive = () => {
+    const watching = watchUntil > Date.now();
+    const notes = d.liveNotes || [];
+    liveBox.innerHTML = (watching ? '<div class="live-banner"><span class="live-dot"></span> Giáo viên đang xem bài của bạn trực tiếp</div>' : '')
+      + (notes.length ? `<div class="live-notes"><strong>💬 Giáo viên nhắn</strong>${notes.map((n) => `<div class="live-note"><span class="small muted">${hhmm(n.at)}</span> ${esc(n.text)}</div>`).join('')}</div>` : '');
+  };
+  renderLive();
+  function sendSnap() {
+    if (!liveCh || watchUntil < Date.now()) return;
+    liveCh.send({ type: 'broadcast', event: 'snap', payload: {
+      fields: liveFields(), words: countWords(ta.value), elapsed: Math.round(d.elapsed), limit, paste: d.paste, tabs: d.tabs, started, guided: parts.length > 0,
+    } });
+  }
+  function queueSnap() {
+    if (!liveCh || watchUntil < Date.now() || snapTimer) return;
+    snapTimer = setTimeout(() => { snapTimer = null; sendSnap(); }, 600);
+  }
+  // Áp một chỗ sửa của giáo viên vào đúng vị trí, kể cả khi học sinh vừa gõ thêm
+  const applyTeacherEdit = ({ field = 0, from = 0, old = '', text = '', ctx: before = '' }) => {
+    const el = parts.length ? parts[field] : ta;
+    if (!el) return false;
+    const v = el.value;
+    old = String(old); text = String(text); before = String(before);
+    let pos = -1;
+    if (v.substr(from, old.length) === old && v.slice(Math.max(0, from - before.length), from) === before) pos = from;
+    else {
+      const needle = before + old;
+      if (!needle) pos = Math.min(from, v.length);
+      else {
+        let bestD = Infinity;
+        for (let i = v.indexOf(needle); i >= 0; i = v.indexOf(needle, i + 1)) {
+          const at = i + before.length;
+          if (Math.abs(at - from) < bestD) { bestD = Math.abs(at - from); pos = at; }
+        }
+      }
+    }
+    if (pos < 0) return false;
+    const focused = document.activeElement === el;
+    const [s0, s1] = [el.selectionStart, el.selectionEnd];
+    el.value = v.slice(0, pos) + text + v.slice(pos + old.length);
+    const delta = text.length - old.length;
+    const adj = (c) => (c <= pos ? c : c >= pos + old.length ? c + delta : pos + text.length);
+    if (focused) el.setSelectionRange(adj(s0), adj(s1));
+    teacherEdit = true;
+    try { el.dispatchEvent(new InputEvent('input', { inputType: 'insertReplacementText' })); } finally { teacherEdit = false; }
+    d.content = ta.value; saveDraft(key, d);
+    return true;
+  };
+  const liveBeat = () => {
+    if (!started || submitted) return;
+    sb.from('live_sessions').upsert({
+      student_id: state.user.id, prompt_id: p.id, last_seen: new Date().toISOString(),
+      words: countWords(ta.value), elapsed_sec: Math.round(d.elapsed),
+    }).then(() => {}, () => {});
+  };
+  const liveJoin = async () => {
+    if (liveCh || !sb.channel) return;
+    try { await sb.realtime?.setAuth?.(); } catch { /* bỏ qua */ }
+    liveCh = sb.channel('live:' + state.user.id, { config: { private: true, broadcast: { self: false } } });
+    liveCh
+      .on('broadcast', { event: 'watch' }, () => {
+        const first = watchUntil < Date.now();
+        watchUntil = Date.now() + 30000;
+        if (first) renderLive();
+        sendSnap();
+      })
+      .on('broadcast', { event: 'unwatch' }, () => { watchUntil = 0; renderLive(); })
+      .on('broadcast', { event: 'note' }, ({ payload }) => {
+        const text = String(payload?.text || '').slice(0, 2000);
+        if (!text) return;
+        (d.liveNotes ||= []).push({ text, at: Date.now() });
+        saveDraft(key, d); renderLive();
+        toast('💬 Giáo viên: ' + text.slice(0, 90), 'ok', 7000);
+      })
+      .on('broadcast', { event: 'edit' }, ({ payload }) => {
+        if (applyTeacherEdit(payload || {}) && Date.now() - editToastAt > 8000) {
+          editToastAt = Date.now();
+          toast('✏️ Giáo viên vừa sửa bài của bạn', 'ok', 3500);
+        }
+        sendSnap();
+      })
+      .subscribe();
+  };
+  const ivLive = setInterval(() => { if (watchUntil && watchUntil < Date.now()) { watchUntil = 0; renderLive(); } }, 5000);
+  onCleanup(() => {
+    clearInterval(ivLive);
+    if (snapTimer) clearTimeout(snapTimer);
+    if (liveCh) { liveCh.send({ type: 'broadcast', event: 'left', payload: {} }); sb.removeChannel(liveCh); }
+    if (started && !submitted) sb.from('live_sessions').delete().eq('student_id', state.user.id).then(() => {}, () => {});
   });
 
   // ----- Theo dõi rời trang (chỉ tính sau khi đã bắt đầu viết)
@@ -1653,6 +1762,8 @@ async function viewWrite(ctx) {
     }
     submitted = true;
     localStorage.removeItem(key);
+    liveCh?.send({ type: 'broadcast', event: 'submitted', payload: { id: data.id } });
+    sb.from('live_sessions').delete().eq('student_id', state.user.id).then(() => {}, () => {});
     toast('✅ Đã nộp bài!', 'ok');
     location.hash = '#/result/' + data.id;
   });
