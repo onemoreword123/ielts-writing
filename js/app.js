@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041044';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041119';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041044';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612041044';
+} from './core.js?v=202612041119';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612041119';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -787,9 +787,27 @@ function piePanelHTML(chart, si, ci, tplByKind, kind) {
       <div class="tpl-lines">${templateLinesHTML(tplByKind[cur].content)}</div>` : '<p class="small muted">Chưa có mẫu câu cho biểu đồ tĩnh.</p>'}`;
 }
 
+// Nút chuyển: ảnh gốc của đề (mặc định) ⇄ biểu đồ vẽ lại bấm được
+function viewSwitchHTML() {
+  return `<div class="view-switch" role="tablist">
+    <button type="button" class="active" data-pv="img">🖼 Ảnh gốc của đề</button>
+    <button type="button" data-pv="chart">👆 Biểu đồ gợi ý</button></div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pv]');
+  if (!b) return;
+  const wrap = b.closest('.pv-wrap');
+  if (!wrap) return;
+  const showChart = b.dataset.pv === 'chart';
+  wrap.querySelectorAll('[data-pv]').forEach((x) => x.classList.toggle('active', x === b));
+  wrap.querySelector('.pv-img').hidden = showChart;
+  wrap.querySelector('.pv-chart').hidden = !showChart;
+  wrap.querySelectorAll('.pv-hint').forEach((x) => { x.hidden = showChart; });
+});
 function promptVisualHTML(p) {
   if (hasChart(p)) {
-    return `<div class="chart-box">${chartSVG(p.chart)}</div>${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" loading="lazy" src="${esc(p.image_url)}" alt=""></details>` : ''}`;
+    if (!p.image_url) return `<div class="chart-box">${chartSVG(p.chart)}</div>`;
+    return `<div class="pv-wrap">${viewSwitchHTML()}<img class="prompt-img pv-img" loading="lazy" src="${esc(p.image_url)}" alt="Đề bài"><div class="chart-box pv-chart" hidden>${chartSVG(p.chart)}</div></div>`;
   }
   return p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="">` : '';
 }
@@ -1298,7 +1316,10 @@ async function viewWrite(ctx) {
         <h2>${esc(p.title)}</h2>
         <div class="prompt-text">${esc(p.prompt)}</div>
         ${hasChart(p) ? `
-          <div class="chart-box" id="chart-box">
+          ${p.image_url ? `<div class="pv-wrap">${viewSwitchHTML()}
+            <img class="prompt-img pv-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">
+            <div class="pv-hint small muted">💡 Muốn xem gợi ý cho từng ${chartIsPie ? (isTable(p.chart) ? (p.chart.display === 'bar' ? 'cột' : 'ô số liệu') : 'miếng') : 'đoạn, từng đường'}? Bấm <strong>👆 Biểu đồ gợi ý</strong> ở trên.</div>` : ''}
+          <div class="chart-box ${p.image_url ? 'pv-chart' : ''}" id="chart-box" ${p.image_url ? 'hidden' : ''}>
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
@@ -1311,7 +1332,7 @@ async function viewWrite(ctx) {
                 : '👆 <strong>Bấm vào một miếng</strong> của biểu đồ tròn để xem số liệu, miếng đó đứng thứ mấy, so sánh với các biểu đồ khác và mẫu câu phù hợp (mô tả, xếp hạng, so sánh, tương đồng).')
               : '👆 <strong>Bấm vào một đoạn đường</strong> trên biểu đồ để xem mẫu câu phù hợp (tăng, giảm, ổn định) kèm số liệu. <strong>Bấm vào một điểm</strong> để xem mẫu câu đạt đỉnh, chạm đáy, điểm đầu và điểm cuối.'}</div>
           </div>
-          ${p.image_url ? `<details class="small" style="margin-top:6px"><summary>Xem ảnh gốc của đề</summary><img class="prompt-img" loading="lazy" src="${esc(p.image_url)}" alt=""></details>` : ''}`
+          ${p.image_url ? '</div>' : ''}`
           : p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">` : ''}
         ${readingLinksHTML(p.reading_links)}
         <hr style="border:none;border-top:1px solid var(--line);margin:18px 0">

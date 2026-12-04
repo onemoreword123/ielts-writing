@@ -588,3 +588,10 @@ table.dt td.cell.sel { background: #fde68a; outline: 2.5px solid #ea580c; outlin
 .sp-item:hover { background: #fff7ed; border-color: #fdba74; }
 .tabs a.sample-tab { font-size: .88rem; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink); text-decoration: none; }
 .tabs a.sample-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* ---------- Ảnh gốc ⇄ biểu đồ gợi ý ---------- */
+.view-switch { display: inline-flex; background: #f1ede3; border-radius: 999px; padding: 3px; margin: 10px 0 8px; gap: 2px; flex-wrap: wrap; }
+.view-switch button { font: inherit; font-size: .88rem; font-weight: 700; border: 0; background: none; padding: 6px 14px; border-radius: 999px; cursor: pointer; color: #57534e; }
+.view-switch button.active { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.view-switch button[data-pv="chart"]:not(.active) { color: #c2410c; }
+.pv-hint { margin-top: 6px; }
