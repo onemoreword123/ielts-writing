@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041005';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041034';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041005';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612041005';
+} from './core.js?v=202612041034';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612041034';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -1169,6 +1169,67 @@ function richValue(id) {
   return cleanHTML(tmp);
 }
 
+// =====================================================================
+//  CHẾ ĐỘ VIẾT THEO KHUNG (bật theo lớp): Introduction / Overview / Body…
+// =====================================================================
+function guidedParts(p) {
+  if (p.task_type === 'task1') return [
+    { key: 'intro', label: 'Introduction', ph: 'Viết lại đề bằng từ của bạn (1–2 câu). Bấm 💡 để xem mẫu câu.', rows: 3 },
+    { key: 'overview', label: 'Overview', ph: 'Nêu 2 đặc điểm nổi bật nhất, KHÔNG dùng số liệu cụ thể. Bấm 💡 để xem mẫu câu.', rows: 3 },
+    { key: 'body', label: 'Body 1', ph: 'Mô tả chi tiết nhóm số liệu thứ nhất, có số liệu và so sánh.', rows: 6 },
+    { key: 'body', label: 'Body 2', ph: 'Mô tả chi tiết nhóm số liệu thứ hai, có số liệu và so sánh.', rows: 6 },
+  ];
+  return [
+    { key: 'intro', label: 'Introduction', ph: 'Viết lại đề + nêu quan điểm / nội dung bài sẽ bàn.', rows: 3 },
+    { key: 'body', label: 'Body 1', ph: 'Luận điểm 1: câu chủ đề → giải thích → ví dụ.', rows: 7 },
+    { key: 'body', label: 'Body 2', ph: 'Luận điểm 2: câu chủ đề → giải thích → ví dụ.', rows: 7 },
+    { key: 'conclusion', label: 'Conclusion', ph: 'Tóm tắt lại các ý chính và khẳng định quan điểm.', rows: 3 },
+  ];
+}
+function tplPartKey(t) {
+  const s = `${t.kind || ''} ${t.section || ''}`.toLowerCase();
+  if (/\bintro|mở bài|mo bai/.test(s)) return 'intro';
+  if (/overview/.test(s)) return 'overview';
+  if (/conclusion|kết bài|ket bai|kết luận/.test(s)) return 'conclusion';
+  return 'body';
+}
+function guidedPartsHTML(defs, templates) {
+  const byKey = {};
+  templates.forEach((t) => { (byKey[tplPartKey(t)] ||= []).push(t); });
+  return `<div class="g-parts">${defs.map((d, i) => {
+    const tl = byKey[d.key] || [];
+    return `
+      <div class="g-part" data-part="${d.key}">
+        <div class="g-head"><strong>${d.label}</strong><span class="g-wc small muted"></span><span class="spacer"></span>
+          ${tl.length ? `<button type="button" class="btn ghost small g-tip" data-gi="${i}">💡 Mẫu câu</button>` : ''}</div>
+        ${tl.length ? `<div class="g-tpl" data-gp="${i}" hidden>
+          ${tl.length > 1 ? `<div class="g-chips">${tl.map((t, j) => `<button type="button" class="chip-btn ${j ? '' : 'active'}" data-gt="${j}">${esc(t.section)}</button>`).join('')}</div>` : ''}
+          ${tl.map((t, j) => `<div class="tpl-lines" data-gtc="${j}" ${j ? 'hidden' : ''}>${templateLinesHTML(t.content)}</div>`).join('')}
+        </div>` : ''}
+        <textarea rows="${d.rows}" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="${esc(d.ph)}" disabled></textarea>
+      </div>`;
+  }).join('')}</div>`;
+}
+function bindGuidedParts(root) {
+  root.querySelectorAll('.g-tip').forEach((b) => b.addEventListener('click', () => {
+    const panel = root.querySelector(`[data-gp="${b.dataset.gi}"]`);
+    panel.hidden = !panel.hidden;
+    b.classList.toggle('active', !panel.hidden);
+    b.textContent = panel.hidden ? '💡 Mẫu câu' : '✕ Ẩn mẫu câu';
+  }));
+  root.querySelectorAll('.g-tpl').forEach((panel) => panel.querySelectorAll('[data-gt]').forEach((c) => c.addEventListener('click', () => {
+    panel.querySelectorAll('[data-gt]').forEach((x) => x.classList.toggle('active', x === c));
+    panel.querySelectorAll('[data-gtc]').forEach((x) => { x.hidden = x.dataset.gtc !== c.dataset.gt; });
+  })));
+}
+// Chia bài cũ (viết lại / nháp) thành các khung theo đoạn
+function splitIntoParts(text, n) {
+  const paras = String(text || '').split(/\n\s*\n+/).map((x) => x.trim()).filter(Boolean);
+  const out = Array(n).fill('');
+  paras.forEach((para, i) => { const k = Math.min(i, n - 1); out[k] = out[k] ? out[k] + '\n\n' + para : para; });
+  return out;
+}
+
 async function viewWrite(ctx) {
   const promptId = Number(ctx.params[0]);
   let rev = ctx.query.get('rev') ? Number(ctx.query.get('rev')) : null;
@@ -1184,11 +1245,14 @@ async function viewWrite(ctx) {
     if (orig && orig.prompt_id === promptId) initialText = orig.content; else rev = null;
   }
 
-  const [pasteRes, tplRes] = await Promise.all([
+  const [pasteRes, tplRes, clsRes] = await Promise.all([
     fetchPasteSetting(),
     sb.from('sentence_templates').select('*').eq('task_type', p.task_type).order('sort_order'),
+    state.profile?.class_id ? sb.from('classes').select('*').eq('id', state.profile.class_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   if (!ctx.alive()) return;
+  const qg = ctx.query.get('guided');
+  const guided = qg === '1' ? true : qg === '0' ? false : !!clsRes?.data?.guided_mode;
   let pasteUntil = pasteRes.until;
   const pasteAllowed = () => pasteUntil > Date.now();
   const chartIsPie = hasChart(p) && isStaticChart(p.chart);
@@ -1265,7 +1329,8 @@ async function viewWrite(ctx) {
         </div>
         ${p.task_type === 'task1' ? brainstormBoxHTML() : ''}
         <textarea class="essay" id="essay" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
-          placeholder="Bắt đầu viết bài của bạn ở đây…" disabled></textarea>
+          placeholder="Bắt đầu viết bài của bạn ở đây…" disabled ${guided ? 'hidden' : ''}></textarea>
+        ${guided ? guidedPartsHTML(guidedParts(p), templates) : ''}
         <div class="small muted" style="margin-top:6px">Bài được tự động lưu nháp trên máy này.</div>
 
         <div class="start-overlay" id="start-overlay">
@@ -1299,6 +1364,29 @@ async function viewWrite(ctx) {
   ta.value = d.content || '';
   let submitted = false;
   let bsCtl = null;
+  const parts = guided ? [...document.querySelectorAll('.g-part textarea')] : [];
+  const focusEd = () => {
+    if (!parts.length) { focusEd(); return; }
+    (parts.find((x) => x === document.activeElement) || parts.find((x) => !x.value.trim()) || parts[parts.length - 1]).focus();
+  };
+  if (parts.length) {
+    const saved = Array.isArray(d.parts) && d.parts.length === parts.length ? d.parts : splitIntoParts(ta.value, parts.length);
+    parts.forEach((x, i) => { x.value = saved[i] || ''; });
+    const join = () => parts.map((x) => x.value.trim()).filter(Boolean).join('\n\n');
+    ta.value = join();
+    parts.forEach((x, i) => {
+      const pwc = x.closest('.g-part').querySelector('.g-wc');
+      const upd = () => { const n = countWords(x.value); pwc.textContent = n ? n + ' từ' : ''; };
+      upd();
+      x.addEventListener('input', (e) => {
+        d.parts = parts.map((y) => y.value);
+        ta.value = join();
+        upd();
+        ta.dispatchEvent(new InputEvent('input', { inputType: e.inputType || 'insertText' }));
+      });
+    });
+    bindGuidedParts(document.querySelector('.g-parts'));
+  }
   let started = false;
   let warned5 = d.elapsed >= limit - 300;
   let warned0 = d.elapsed >= limit;
@@ -1385,6 +1473,7 @@ async function viewWrite(ctx) {
     saveDraft(key, d);
     document.getElementById('start-overlay').remove();
     ta.disabled = false;
+    parts.forEach((x) => { x.disabled = false; });
     bsCtl?.enable();
     document.getElementById('submit').disabled = false;
     let last = Date.now();
@@ -1408,7 +1497,7 @@ async function viewWrite(ctx) {
       if (++tick % 3 === 0) { d.content = ta.value; saveDraft(key, d); }
     }, 1000);
     updateUI();
-    ta.focus();
+    focusEd();
   };
   onCleanup(() => { if (iv) clearInterval(iv); });
   const startBtn = document.getElementById('start-btn');
@@ -1444,17 +1533,16 @@ async function viewWrite(ctx) {
     e.preventDefault();
     toast('⚠️ Không được dán văn bản vào bài. Hãy tự viết!', 'warn', 4000);
   };
-  ta.addEventListener('paste', onPaste);
-  ta.addEventListener('drop', onPaste);
+  [ta, ...parts].forEach((el) => { el.addEventListener('paste', onPaste); el.addEventListener('drop', onPaste); });
   if (document.getElementById('bs-box')) {
     bsCtl = mountBrainstorm(d.bs, {
       onChange: (bs) => { d.bs = bs; },
       onPaste: (e) => { onPaste(e); return pasteAllowed() && e.type === 'paste'; },
     });
   }
-  ta.addEventListener('beforeinput', (e) => {
+  [ta, ...parts].forEach((el) => el.addEventListener('beforeinput', (e) => {
     if (/^insertFrom(Paste|Drop|PasteAsQuotation)/.test(e.inputType || '') && !pasteAllowed()) e.preventDefault();
-  });
+  }));
   let prevLen = ta.value.length;
   ta.addEventListener('input', (e) => {
     const diff = ta.value.length - prevLen;
@@ -1488,7 +1576,7 @@ async function viewWrite(ctx) {
       d.readingSec += sec;
       saveDraft(key, d);
       toast('👋 Chào mừng quay lại! Nhớ dùng từ vựng vừa đọc vào bài nhé.', 'ok', 4000);
-      ta.focus();
+      focusEd();
       return;
     }
     d.tabs++; d.away += sec;
@@ -1500,7 +1588,7 @@ async function viewWrite(ctx) {
         body: `<p>Bạn đã rời trang khoảng <strong>${fmtDuration(sec)}</strong>. Việc này đã được ghi lại cho giáo viên.</p>
           <div class="warn-box">Nhắc lại: không dùng AI, Google Dịch hay công cụ sửa lỗi trong khi viết.</div>`,
         actions: [{ label: 'Tôi hiểu, tiếp tục viết', value: true }],
-      }).then(() => ta.focus());
+      }).then(() => focusEd());
     }
   };
   document.addEventListener('visibilitychange', onVis);
@@ -2931,7 +3019,7 @@ function bindClassTemplates(cls, tpls) {
 
 async function viewStudents(ctx) {
   const [classes, profiles, subs, allPrompts, openRows, allTpls, openTpls] = await Promise.all([
-    fetchAll(() => sb.from('classes').select('id, code, level').order('code')),
+    fetchAll(() => sb.from('classes').select('*').order('code')),
     fetchAll(() => sb.from('profiles').select('id, full_name, username, class_id, created_at').eq('role', 'student').order('full_name')),
     fetchAll(() => sb.from('submissions').select('student_id, prompt_id, status, band_overall, submitted_at').order('submitted_at')),
     fetchAll(() => sb.from('prompts').select('id, task_type, category, title, is_active, created_at').order('created_at', { ascending: false })),
@@ -2971,6 +3059,11 @@ async function viewStudents(ctx) {
       <a class="sub-tab ${tab === 'prompts' ? 'active' : ''}" href="#/t/students?class=${cls.id}&tab=prompts">📝 Đề bài <span id="open-tab-count">${openRows.filter((r) => r.class_id === cls.id && allPrompts.some((p) => p.id === r.prompt_id && p.is_active)).length}</span></a>
       <a class="sub-tab ${tab === 'templates' ? 'active' : ''}" href="#/t/students?class=${cls.id}&tab=templates">📐 Mẫu câu <span id="tpl-tab-count">${(openTpls || []).filter((r) => r.class_id === cls.id).length}</span></a>
       <a class="sub-tab" href="#/t/stats?class=${cls.id}">📊 Thống kê lỗi</a>
+      <span class="spacer"></span>
+      <label class="guided-toggle" title="Học sinh lớp này viết bài theo từng khung: Introduction, Overview, Body 1, Body 2 (Task 2: Introduction, Body 1, Body 2, Conclusion), mỗi khung có nút xem mẫu câu.">
+        <span>🧩 Viết theo khung</span>
+        <span class="switch"><input type="checkbox" id="guided-mode" ${cls.guided_mode ? 'checked' : ''}><span class="slider"></span></span>
+      </label>
     </div>` : ''}
 
     ${cls && tab === 'templates' ? classTemplatesCardHTML(cls, allTpls, openTpls) : cls && tab === 'prompts' ? classPromptsCardHTML(cls, allPrompts, openRows, subs, list) : cls || unassigned.length ? `
@@ -3032,6 +3125,15 @@ async function viewStudents(ctx) {
 
   // ----- Mở/đóng đề cho lớp
   if (cls && tab === 'prompts') bindClassPrompts(cls, allPrompts, openRows);
+  document.getElementById('guided-mode')?.addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    const { error: err } = await sb.from('classes').update({ guided_mode: on }).eq('id', cls.id);
+    e.target.disabled = false;
+    if (err) { e.target.checked = !on; toast(dbHint(err), 'error', 8000); return; }
+    cls.guided_mode = on;
+    toast(on ? `🧩 Lớp ${cls.code}: học sinh sẽ viết theo khung Intro / Overview / Body (áp dụng cho bài mới mở)` : `Lớp ${cls.code}: trở về ô viết bài bình thường`, 'ok', 4500);
+  });
   if (cls && tab === 'templates' && openTpls) bindClassTemplates(cls, allTpls);
 
   // ----- Lớp học

@@ -190,6 +190,8 @@ create index if not exists profiles_class_idx on public.profiles (class_id);
 create index if not exists templates_task_idx on public.sentence_templates (task_type, sort_order);
 
 -- Ô brainstorm (Task 1): chữ có định dạng + nét vẽ
+-- Chế độ viết theo khung (Intro / Overview / Body) bật theo lớp
+alter table public.classes add column if not exists guided_mode boolean not null default false;
 alter table public.submissions add column if not exists brainstorm jsonb;
 -- Bản bài đã sửa hoàn chỉnh (HTML có định dạng) giáo viên dán vào
 alter table public.submissions add column if not exists corrected_html text;
