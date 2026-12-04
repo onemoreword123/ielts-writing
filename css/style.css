@@ -580,3 +580,11 @@ table.dt td.cell.sel { background: #fde68a; outline: 2.5px solid #ea580c; outlin
 .guided-toggle { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; cursor: pointer; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
 .chip-btn.active { background: #3730a3; color: #fff; border-color: #3730a3; }
 .g-part textarea:disabled { background: #fbfaf7; }
+
+/* ---------- Bài mẫu giáo viên ---------- */
+.sp-publish { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; }
+.sp-list { display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow: auto; }
+.sp-item { text-align: left; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+.sp-item:hover { background: #fff7ed; border-color: #fdba74; }
+.tabs a.sample-tab { font-size: .88rem; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink); text-decoration: none; }
+.tabs a.sample-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }

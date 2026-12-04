@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041034';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041044';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041034';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612041034';
+} from './core.js?v=202612041044';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612041044';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -65,7 +65,7 @@ function modal({ title, body, actions = [{ label: 'Đóng', value: true }], dism
     });
     if (dismissable) wrap.addEventListener('click', (e) => { if (e.target === wrap) finish(null); });
     document.getElementById('modal-root').appendChild(wrap);
-    if (onMount) onMount(wrap);
+    if (onMount) onMount(wrap, finish);
   });
 }
 function closeAllModals() { [...openModals].forEach((m) => m.close()); }
@@ -328,7 +328,7 @@ function renderNav() {
   document.getElementById('user-name').textContent =
     state.profile.full_name + (state.profile.role === 'teacher' ? ' (Giáo viên)' : '');
   const links = state.profile.role === 'teacher'
-    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/prompts', 'Đề bài'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
+    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
     : [['#/home', 'Đề bài & bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
@@ -399,6 +399,9 @@ const routes = [
   [/^#\/t\/prompt\/(new|\d+)$/, 'teacher', viewPromptEdit],
   [/^#\/t\/students$/, 'teacher', viewStudents],
   [/^#\/t\/stats$/, 'teacher', viewClassStats],
+  [/^#\/t\/samples$/, 'teacher', viewSamples],
+  [/^#\/t\/sample\/(new|\d+)$/, 'teacher', viewSampleEdit],
+  [/^#\/sample\/(\d+)$/, 'any', viewSample],
 ];
 
 async function route() {
@@ -440,11 +443,12 @@ function homeRedirect() {
 //  HỌC SINH: TRANG CHÍNH
 // =====================================================================
 async function viewStudentHome(ctx) {
-  const [{ data: prompts, error: e1 }, { data: subs, error: e2 }] = await Promise.all([
+  const [{ data: prompts, error: e1 }, { data: subs, error: e2 }, samples] = await Promise.all([
     sb.from('prompts').select('id, task_type, category, title, prompt, time_limit_min, min_words, created_at')
       .eq('is_active', true).order('created_at', { ascending: false }),
     sb.from('submissions').select('id, prompt_id, status, band_overall, submitted_at, revision_of, word_count')
       .eq('student_id', state.user.id).order('submitted_at', { ascending: false }),
+    fetchAll(() => sb.from('teacher_samples').select('id, prompt_id').order('created_at')).catch(() => []),
   ]);
   if (!ctx.alive()) return;
   if (e1 || e2) throw (e1 || e2);
@@ -505,7 +509,7 @@ async function viewStudentHome(ctx) {
           <div class="excerpt">${esc(p.prompt)}</div>
           <div class="small muted">⏱ ${p.time_limit_min} phút · tối thiểu ${p.min_words} từ
             ${mine.length ? ` · đã viết ${mine.length} lần${best ? `, cao nhất ${fmtBand(best)}` : ''}` : ''}</div>
-          <div class="row"><a class="btn" href="#/write/${p.id}">Viết bài</a></div>
+          <div class="row"><a class="btn" href="#/write/${p.id}">Viết bài</a>${(() => { const sm = samples.filter((x) => x.prompt_id === p.id); return sm.length ? `<a class="btn ghost" href="#/sample/${sm[0].id}">📘 Bài mẫu${sm.length > 1 ? ' (' + sm.length + ')' : ''}</a>` : ''; })()}</div>
         </div>`;
     }).join('') : `<div class="empty">${prompts.length ? 'Không có đề nào khớp với bộ lọc.' : 'Giáo viên chưa mở đề nào cho lớp của bạn.'}</div>`;
   };
@@ -1668,13 +1672,15 @@ async function viewResult(ctx) {
   if (error) throw error;
   if (!s) { renderError('Không tìm thấy bài làm.'); return; }
   const p = s.prompts || {};
-  const [{ data: anns }, { data: ans }, fbRes] = await Promise.all([
+  const [{ data: anns }, { data: ans }, fbRes, samples] = await Promise.all([
     sb.from('annotations').select('*').eq('submission_id', id).order('start_offset'),
     sb.from('prompt_answers').select('model_answer').eq('prompt_id', s.prompt_id).maybeSingle(),
     sb.from('submission_feedback').select('rows').eq('submission_id', id).maybeSingle(),
+    fetchAll(() => sb.from('teacher_samples').select('id, title, word_count, published').eq('prompt_id', s.prompt_id).order('created_at')).catch(() => []),
   ]);
   if (!ctx.alive()) return;
   const list = anns || [];
+  const pubSamples = samples.filter((x) => x.published);
   const fbRows = fbRes && !fbRes.error && fbRes.data && Array.isArray(fbRes.data.rows) && fbRes.data.rows.length ? fbRes.data.rows : null;
   const graded = s.status === 'graded';
   const isTeacher = state.profile.role === 'teacher';
@@ -1765,6 +1771,8 @@ async function viewResult(ctx) {
         <summary><strong>📘 Bài mẫu tham khảo</strong></summary>
         <div class="model-answer" style="margin-top:12px">${esc(ans.model_answer)}</div>
       </details>` : ''}
+    ${pubSamples.length ? `<div class="card"><h3 style="margin-top:0">📘 Bài mẫu của giáo viên</h3>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${pubSamples.map((x) => `<a class="btn ghost small" href="#/sample/${x.id}">${esc(x.title || 'Bài mẫu')} · ${x.word_count} từ</a>`).join('')}</div></div>` : ''}
     </div>
     </div>`;
 
@@ -2525,12 +2533,192 @@ async function viewGrade(ctx) {
 // =====================================================================
 //  GIÁO VIÊN: QUẢN LÝ ĐỀ
 // =====================================================================
+// =====================================================================
+//  BÀI MẪU CỦA GIÁO VIÊN: viết, lưu nháp, publish cho học sinh
+// =====================================================================
+const SAMPLE_VIS = { after_submit: 'Sau khi học sinh nộp bài đề này', always: 'Ngay cả trước khi làm bài' };
+function sampleStatusHTML(x) {
+  return x.published
+    ? `<span class="badge graded">Đã publish</span> <span class="small muted">${x.visibility === 'always' ? 'hiện ngay' : 'sau khi nộp bài'}</span>`
+    : '<span class="badge">Nháp</span>';
+}
+async function viewSamples(ctx) {
+  const pf = Number(ctx.query.get('prompt')) || null;
+  const [list, prompts] = await Promise.all([
+    fetchAll(() => sb.from('teacher_samples').select('id, prompt_id, title, word_count, published, visibility, updated_at').order('updated_at', { ascending: false })),
+    fetchAll(() => sb.from('prompts').select('id, task_type, category, title').order('created_at', { ascending: false })),
+  ]);
+  if (!ctx.alive()) return;
+  const pOf = Object.fromEntries(prompts.map((x) => [x.id, x]));
+  const rows = list.filter((x) => !pf || x.prompt_id === pf);
+  $app.innerHTML = `
+    <div class="page-head"><div><h1>Bài mẫu</h1>
+      <p class="muted">Bài bạn tự viết cho từng đề. Nháp chỉ bạn thấy; bấm publish thì học sinh của các lớp đang mở đề đó mới xem được.</p></div>
+      <button class="btn" id="new-sample">✍️ Viết bài mẫu mới</button></div>
+    ${pf ? `<div class="info-box" style="margin-bottom:12px">Đang lọc theo đề: <strong>${esc(pOf[pf]?.title || '')}</strong> · <a href="#/t/samples">Xem tất cả</a></div>` : ''}
+    <div class="card">${rows.length ? `
+      <table class="list"><thead><tr><th>Đề</th><th>Tiêu đề bài mẫu</th><th>Số từ</th><th>Trạng thái</th><th>Cập nhật</th><th></th></tr></thead>
+      <tbody>${rows.map((x) => { const pr = pOf[x.prompt_id] || {}; return `<tr>
+        <td><span class="badge ${pr.task_type}">${pr.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span> ${esc(pr.title || '')}</td>
+        <td><strong>${esc(x.title || '(chưa đặt tiêu đề)')}</strong></td>
+        <td>${x.word_count}</td><td>${sampleStatusHTML(x)}</td><td class="small">${fmtDate(x.updated_at)}</td>
+        <td style="white-space:nowrap"><a class="btn ghost small" href="#/sample/${x.id}">Xem</a> <a class="btn ghost small" href="#/t/sample/${x.id}">Sửa</a></td></tr>`; }).join('')}</tbody></table>`
+    : `<div class="empty">Chưa có bài mẫu nào${pf ? ' cho đề này' : ''}. Bấm <strong>✍️ Viết bài mẫu mới</strong> để bắt đầu.</div>`}</div>`;
+  document.getElementById('new-sample').addEventListener('click', async () => {
+    if (pf) { location.hash = `#/t/sample/new?prompt=${pf}`; return; }
+    const v = await modal({
+      title: 'Viết bài mẫu cho đề nào?',
+      body: `<input type="search" id="sp-q" class="filter-search" placeholder="🔎 Tìm đề…" style="width:100%;margin-bottom:8px">
+        <div class="sp-list">${prompts.map((x) => `<button type="button" class="sp-item" data-pid="${x.id}" data-q="${esc(`${x.title} ${x.category}`.toLowerCase())}"><span class="badge ${x.task_type}">${x.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span> ${esc(x.title)} <span class="small muted">${esc(x.category || '')}</span></button>`).join('')}</div>`,
+      actions: [{ label: 'Huỷ', value: null }],
+      onMount: (root, close) => {
+        root.querySelector('#sp-q').addEventListener('input', (e) => {
+          const q = e.target.value.trim().toLowerCase();
+          root.querySelectorAll('.sp-item').forEach((b) => { b.hidden = q && !b.dataset.q.includes(q); });
+        });
+        root.querySelectorAll('.sp-item').forEach((b) => b.addEventListener('click', () => close(Number(b.dataset.pid))));
+      },
+    });
+    if (v) location.hash = `#/t/sample/new?prompt=${v}`;
+  });
+}
+
+async function viewSampleEdit(ctx) {
+  const isNew = ctx.params[0] === 'new';
+  let x = { title: '', content_html: '', published: false, visibility: 'after_submit' };
+  if (!isNew) {
+    const { data, error } = await sb.from('teacher_samples').select('*').eq('id', Number(ctx.params[0])).maybeSingle();
+    if (!ctx.alive()) return;
+    if (error) throw error;
+    if (!data) { renderError('Không tìm thấy bài mẫu.'); return; }
+    x = data;
+  }
+  const pid = isNew ? Number(ctx.query.get('prompt')) : x.prompt_id;
+  const { data: p } = pid ? await sb.from('prompts').select('*').eq('id', pid).maybeSingle() : { data: null };
+  if (!ctx.alive()) return;
+  if (!p) { renderError('Chưa chọn đề. Vào trang <a href="#/t/samples">Bài mẫu</a> và bấm "Viết bài mẫu mới".'); return; }
+  $app.innerHTML = `
+    <div class="page-head"><div>
+      <div class="row" style="gap:6px;margin-bottom:6px"><span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}<span id="sp-status">${isNew ? '<span class="badge">Bài mới</span>' : sampleStatusHTML(x)}</span></div>
+      <h1>✍️ Bài mẫu: ${esc(p.title)}</h1></div>
+      <a class="btn ghost" href="#/t/samples?prompt=${p.id}">← Các bài mẫu của đề này</a></div>
+    <div class="write-layout">
+      <aside class="prompt-pane"><div class="card">
+        <h3 style="margin-top:0">📄 Đề bài</h3>
+        <div class="prompt-text">${esc(p.prompt || '')}</div>
+        ${promptVisualHTML(p)}
+      </div></aside>
+      <div>
+        <div class="card">
+          <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
+            <div class="field" style="flex:1;min-width:220px;margin:0"><label>Tiêu đề bài mẫu</label>
+              <input type="text" id="sp-title" value="${esc(x.title)}" placeholder="vd: Band 8.0 sample · cách viết 2"></div>
+            <span class="wordcount" id="sp-wc">0 từ</span>
+            <span class="small muted" title="Đồng hồ bấm giờ, chỉ để bạn tự canh thời gian">⏱ <span id="sp-clock">00:00</span></span>
+          </div>
+          <div style="margin-top:10px">${richBoxHTML('sp-ed', x.content_html, 'Viết bài mẫu ở đây (hoặc dán từ Word). Có thể in đậm, tô màu các cấu trúc hay để học sinh chú ý…', { tall: true })}</div>
+          <div class="sp-publish">
+            <label class="guided-toggle"><span>📢 Publish cho học sinh</span>
+              <span class="switch"><input type="checkbox" id="sp-pub" ${x.published ? 'checked' : ''}><span class="slider"></span></span></label>
+            <label class="small" id="sp-vis-wrap" ${x.published ? '' : 'hidden'}>Học sinh xem được:
+              <select id="sp-vis" class="filter-select">${Object.entries(SAMPLE_VIS).map(([k, v]) => `<option value="${k}" ${x.visibility === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+          </div>
+          <div class="row" style="margin-top:12px;gap:8px">
+            <button class="btn orange" id="sp-save">💾 Lưu</button>
+            ${isNew ? '' : `<a class="btn ghost" href="#/sample/${x.id}">👁 Xem như học sinh</a><span class="spacer"></span><button class="btn danger" id="sp-del">Xoá bài mẫu</button>`}
+          </div>
+          <div class="hint">Học sinh chỉ thấy bài mẫu khi đã publish, và chỉ ở những lớp đang mở đề này. Mẹo: Ctrl + S để lưu nhanh.</div>
+        </div>
+      </div>
+    </div>`;
+  const ed = document.getElementById('sp-ed');
+  const wc = document.getElementById('sp-wc');
+  let dirty = false;
+  const updWc = () => { wc.textContent = countWords(ed.innerText) + ' từ'; };
+  updWc();
+  bindRichBox('sp-ed', () => { dirty = true; updWc(); });
+  document.getElementById('sp-title').addEventListener('input', () => { dirty = true; });
+  const pub = document.getElementById('sp-pub');
+  pub.addEventListener('change', () => { document.getElementById('sp-vis-wrap').hidden = !pub.checked; dirty = true; });
+  document.getElementById('sp-vis').addEventListener('change', () => { dirty = true; });
+  const t0 = Date.now();
+  const clock = setInterval(() => { const sec = Math.floor((Date.now() - t0) / 1000); document.getElementById('sp-clock').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`; }, 1000);
+  const onUnload = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', onUnload);
+  const save = async () => {
+    const html = richValue('sp-ed');
+    if (!html) { toast('Bài mẫu đang trống.', 'warn'); return; }
+    const row = {
+      prompt_id: p.id, title: document.getElementById('sp-title').value.trim(), content_html: html,
+      word_count: countWords(ed.innerText), published: pub.checked, visibility: document.getElementById('sp-vis').value,
+      updated_at: new Date().toISOString(),
+    };
+    if (pub.checked && !x.published) row.published_at = new Date().toISOString();
+    const res = x.id
+      ? await sb.from('teacher_samples').update(row).eq('id', x.id).select('*').single()
+      : await sb.from('teacher_samples').insert(row).select('*').single();
+    if (res.error) { toast(dbHint(res.error), 'error', 8000); return; }
+    const first = !x.id;
+    x = res.data || { ...x, ...row }; dirty = false;
+    document.getElementById('sp-status').innerHTML = sampleStatusHTML(x);
+    toast(x.published ? '✅ Đã lưu và publish cho học sinh' : '💾 Đã lưu nháp (học sinh chưa thấy)', 'ok');
+    if (first) { window.removeEventListener('beforeunload', onUnload); location.hash = `#/t/sample/${x.id}`; }
+  };
+  document.getElementById('sp-save').addEventListener('click', save);
+  const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } };
+  document.addEventListener('keydown', onKey);
+  onCleanup(() => { clearInterval(clock); window.removeEventListener('beforeunload', onUnload); document.removeEventListener('keydown', onKey); });
+  document.getElementById('sp-del')?.addEventListener('click', async () => {
+    if (!(await confirmBox('Xoá bài mẫu?', '<p>Bài mẫu sẽ bị xoá vĩnh viễn, học sinh cũng không xem được nữa.</p>', 'Xoá vĩnh viễn', 'danger'))) return;
+    const { error: err } = await sb.from('teacher_samples').delete().eq('id', x.id);
+    if (err) { toast(dbHint(err), 'error'); return; }
+    dirty = false; toast('Đã xoá bài mẫu', 'ok'); location.hash = `#/t/samples?prompt=${p.id}`;
+  });
+}
+
+async function viewSample(ctx) {
+  const id = Number(ctx.params[0]);
+  const { data: x, error } = await sb.from('teacher_samples').select('*').eq('id', id).maybeSingle();
+  if (!ctx.alive()) return;
+  if (error) throw error;
+  if (!x) { renderError('Bài mẫu này chưa được mở cho bạn.'); return; }
+  const [{ data: p }, others] = await Promise.all([
+    sb.from('prompts').select('*').eq('id', x.prompt_id).maybeSingle(),
+    fetchAll(() => sb.from('teacher_samples').select('id, title, word_count, published').eq('prompt_id', x.prompt_id).order('created_at')).catch(() => []),
+  ]);
+  if (!ctx.alive()) return;
+  const isT = state.profile.role === 'teacher';
+  const sibs = others.filter((o) => isT || o.published);
+  $app.innerHTML = `
+    <div class="page-head"><div>
+      <div class="row" style="gap:6px;margin-bottom:6px"><span class="badge ${p?.task_type}">${p?.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>${p?.category ? `<span class="badge">${esc(p.category)}</span>` : ''}${isT ? sampleStatusHTML(x) : ''}</div>
+      <h1>📘 Bài mẫu: ${esc(p?.title || '')}</h1></div>
+      <div class="row">${isT ? `<a class="btn ghost" href="#/t/sample/${x.id}">✏️ Sửa</a>` : `<a class="btn ghost" href="#/home">← Về trang chính</a>`}</div></div>
+    <div class="write-layout">
+      <aside class="prompt-pane"><div class="card">
+        <h3 style="margin-top:0">📄 Đề bài</h3>
+        <div class="prompt-text">${esc(p?.prompt || '')}</div>
+        ${p ? promptVisualHTML(p) : ''}
+      </div></aside>
+      <div class="result-main">
+        ${sibs.length > 1 ? `<div class="tabs" style="margin:0">${sibs.map((o) => `<a class="sample-tab ${o.id === x.id ? 'active' : ''}" href="#/sample/${o.id}">${esc(o.title || 'Bài mẫu')}</a>`).join('')}</div>` : ''}
+        <div class="card">
+          <div class="row between"><h2 style="margin:0">${esc(x.title || 'Bài mẫu')}</h2><span class="small muted">${x.word_count} từ</span></div>
+          <div class="corrected-full" style="margin-top:10px">${richTextHTML(x.content_html)}</div>
+        </div>
+        ${isT ? '' : '<div class="info-box">Đọc bài mẫu để học cách triển khai ý và dùng cấu trúc, đừng học thuộc. Hãy thử tự viết lại bằng từ của bạn.</div>'}
+      </div>
+    </div>`;
+}
+
 async function viewPrompts(ctx) {
-  const [{ data, error }, classes, openRows] = await Promise.all([
+  const [{ data, error }, classes, openRows, sampleRows] = await Promise.all([
     sb.from('prompts').select('id, task_type, category, title, is_active, time_limit_min, min_words, created_at').order('created_at', { ascending: false }),
     fetchAll(() => sb.from('classes').select('id, code').order('code')).catch(() => []),
     fetchAll(() => sb.from('class_prompts').select('class_id, prompt_id')).catch(() => []),
+    fetchAll(() => sb.from('teacher_samples').select('prompt_id, published')).catch(() => []),
   ]);
+  const nSamples = (pid) => sampleRows.filter((r) => r.prompt_id === pid).length;
   if (!ctx.alive()) return;
   if (error) throw error;
   const codeOf = Object.fromEntries(classes.map((c) => [c.id, c.code]));
@@ -2550,7 +2738,8 @@ async function viewPrompts(ctx) {
         <td><span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span> ${esc(p.category)}</td>
         <td class="small">${p.time_limit_min} phút · ${p.min_words} từ</td>
         <td>${openFor(p.id).map((c) => `<span class="badge graded">${esc(c)}</span>`).join(' ') || '<span class="small muted">chưa mở</span>'}</td>
-        <td style="white-space:nowrap"><button class="btn ghost small" data-preview="${p.id}">Xem trước</button> <a class="btn ghost small" href="#/t/prompt/${p.id}">Sửa</a></td></tr>`).join('')}</tbody></table>`
+        <td style="white-space:nowrap"><button class="btn ghost small" data-preview="${p.id}">Xem trước</button> <a class="btn ghost small" href="#/t/prompt/${p.id}">Sửa</a>
+          ${nSamples(p.id) ? `<a class="btn ghost small" href="#/t/samples?prompt=${p.id}">📘 Mẫu (${nSamples(p.id)})</a>` : ''} <a class="btn ghost small" href="#/t/sample/new?prompt=${p.id}" title="Viết bài mẫu cho đề này">✍️ Viết mẫu</a></td></tr>`).join('')}</tbody></table>`
     : '<div class="empty">Chưa có đề nào.</div>'}</div>`;
   $app.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => previewPrompt(Number(b.dataset.preview))));
   const filter = () => {
