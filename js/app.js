@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041523';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041529';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041523';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041523';
+} from './core.js?v=202612041529';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041529';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612041523');
+const loadTeacher = () => import('./teacher.js?v=202612041529');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -831,6 +831,7 @@ document.addEventListener('click', (e) => {
   wrap.querySelector('.pv-img').hidden = showChart;
   wrap.querySelector('.pv-chart').hidden = !showChart;
   wrap.querySelectorAll('.pv-hint').forEach((x) => { x.hidden = showChart; });
+  document.dispatchEvent(new CustomEvent('pv-change'));
 });
 function promptVisualHTML(p) {
   if (hasChart(p)) {
@@ -1317,6 +1318,7 @@ async function viewWrite(ctx) {
           : p.image_url ? `<img class="prompt-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">` : ''}
         ${readingLinksHTML(p.reading_links)}
         <hr style="border:none;border-top:1px solid var(--line);margin:18px 0">
+        <div id="teacher-tpls"></div>
         <h3>Bí ý tưởng?</h3>
         ${templates.length ? `<button class="btn ghost small tpl-btn" id="open-tpl" type="button">📐 Mẫu câu cho dạng bài này (${templates.length})</button>` : ''}
         ${hintDefs.length ? `
@@ -1411,21 +1413,22 @@ async function viewWrite(ctx) {
   });
 
   // ----- Gợi ý
-  const showHint = (lv) => {
+  const showHint = (lv, byTeacher = false) => {
     const h = hintDefs.find((x) => x[0] === lv);
     const area = document.getElementById('hint-area');
     if (!h || !area || area.querySelector(`[data-shown="${lv}"]`)) return;
     const el = document.createElement('div');
     el.dataset.shown = lv;
     el.className = `hint-card hint-${h[3]}`;
-    el.innerHTML = `<div class="hint-title">Gợi ý ${lv}: ${h[1]}</div>` +
+    el.innerHTML = `<div class="hint-title">Gợi ý ${lv}: ${h[1]}${byTeacher ? ' <span class="badge">👩‍🏫 Giáo viên mở</span>' : ''}</div>` +
       (h[3] === 'v' ? vocabChipsHTML(h[2]) : `<div class="hint-body">${esc(h[2])}</div>`);
     const after = [...area.children].find((c) => Number(c.dataset.shown) > lv);
     area.insertBefore(el, after || null);
     const btn = document.querySelector(`[data-hint="${lv}"]`);
     if (btn) btn.disabled = true;
   };
-  d.hints.forEach(showHint);
+  d.hints.forEach((lv) => showHint(lv));
+  (d.teacherHints ||= []).forEach((lv) => showHint(lv, true));
   document.querySelectorAll('[data-hint]').forEach((b) => b.addEventListener('click', async () => {
     const lv = Number(b.dataset.hint);
     const yes = await confirmBox('Mở gợi ý?', '<p>Bạn đã thử tự suy nghĩ chưa? Việc dùng gợi ý sẽ được ghi lại để giáo viên biết.</p>', 'Mở gợi ý');
@@ -1433,6 +1436,7 @@ async function viewWrite(ctx) {
     if (!d.hints.includes(lv)) d.hints.push(lv);
     showHint(lv);
     saveDraft(key, d);
+    sendSnap();
   }));
 
   // ----- Bài đọc (mở tab mới, không tính là rời trang)
@@ -1588,6 +1592,8 @@ async function viewWrite(ctx) {
     if (!liveCh || watchUntil < Date.now()) return;
     liveCh.send({ type: 'broadcast', event: 'snap', payload: {
       fields: liveFields(), words: countWords(ta.value), elapsed: Math.round(d.elapsed), limit, paste: d.paste, tabs: d.tabs, started, guided: parts.length > 0,
+      hints: d.hints, teacherHints: d.teacherHints || [], view: document.getElementById('chart-box')?.hidden === false ? 'chart' : 'img',
+      tpls: (d.teacherTpls || []).map((t) => t.section),
     } });
   }
   function queueSnap() {
@@ -1625,6 +1631,13 @@ async function viewWrite(ctx) {
     d.content = ta.value; saveDraft(key, d);
     return true;
   };
+  const renderTeacherTpls = () => {
+    const box = document.getElementById('teacher-tpls');
+    const list = d.teacherTpls || [];
+    box.innerHTML = list.length ? `<div class="teacher-tpls"><div class="row between"><strong>📐 Giáo viên gửi mẫu câu</strong><span class="small muted">${list.length}</span></div>
+      ${list.map((t) => `<details ${t === list[list.length - 1] ? 'open' : ''}><summary>${esc(t.section)}</summary><div class="tpl-lines">${templateLinesHTML(t.content)}</div></details>`).join('')}</div>` : '';
+  };
+  renderTeacherTpls();
   const liveBeat = () => {
     if (!started || submitted) return;
     sb.from('live_sessions').upsert({
@@ -1651,6 +1664,32 @@ async function viewWrite(ctx) {
         saveDraft(key, d); renderLive();
         toast('💬 Giáo viên: ' + text.slice(0, 90), 'ok', 7000);
       })
+      .on('broadcast', { event: 'open-hint' }, ({ payload }) => {
+        const lv = Number(payload?.lv);
+        if (!hintDefs.some((h) => h[0] === lv)) return;
+        if (!d.hints.includes(lv) && !d.teacherHints.includes(lv)) d.teacherHints.push(lv);
+        showHint(lv, true);
+        saveDraft(key, d);
+        document.querySelector(`[data-shown="${lv}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        toast(`💡 Giáo viên mở Gợi ý ${lv} cho bạn`, 'ok', 4000);
+        sendSnap();
+      })
+      .on('broadcast', { event: 'send-tpl' }, ({ payload }) => {
+        const section = String(payload?.section || 'Mẫu câu').slice(0, 200);
+        const content = String(payload?.content || '').slice(0, 20000);
+        if (!content) return;
+        (d.teacherTpls ||= []).push({ section, content, at: Date.now() });
+        saveDraft(key, d);
+        renderTeacherTpls();
+        document.getElementById('teacher-tpls').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        toast(`📐 Giáo viên gửi mẫu câu: ${section}`, 'ok', 4500);
+        sendSnap();
+      })
+      .on('broadcast', { event: 'show-view' }, ({ payload }) => {
+        document.querySelector(`.pv-wrap [data-pv="${payload?.view === 'chart' ? 'chart' : 'img'}"]`)?.click();
+        if (payload?.view === 'chart') toast('👆 Giáo viên mở biểu đồ gợi ý cho bạn', 'ok', 3500);
+        sendSnap();
+      })
       .on('broadcast', { event: 'edit' }, ({ payload }) => {
         if (applyTeacherEdit(payload || {}) && Date.now() - editToastAt > 8000) {
           editToastAt = Date.now();
@@ -1660,6 +1699,9 @@ async function viewWrite(ctx) {
       })
       .subscribe();
   };
+  const onPv = () => sendSnap();
+  document.addEventListener('pv-change', onPv);
+  onCleanup(() => document.removeEventListener('pv-change', onPv));
   const ivLive = setInterval(() => { if (watchUntil && watchUntil < Date.now()) { watchUntil = 0; renderLive(); } }, 5000);
   onCleanup(() => {
     clearInterval(ivLive);

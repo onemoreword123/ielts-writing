@@ -2,15 +2,15 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041523';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612041523';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041529';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612041529';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612041523';
+} from './feedback.js?v=202612041529';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich,
-} from './app.js?v=202612041523';
+} from './app.js?v=202612041529';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -1860,7 +1860,10 @@ export async function viewLiveWatch(ctx) {
   if (!ctx.alive()) return;
   if (!st) { renderError('Không tìm thấy học sinh.'); return; }
   const { data: p } = ls?.prompt_id ? await sb.from('prompts').select('*').eq('id', ls.prompt_id).maybeSingle() : { data: null };
+  const tpls = p ? await fetchAll(() => sb.from('sentence_templates').select('id, category, kind, section, content, sort_order').eq('task_type', p.task_type).order('sort_order')).catch(() => []) : [];
   if (!ctx.alive()) return;
+  const hintDefs = p ? [[1, 'Câu hỏi gợi mở', p.hint_questions], [2, 'Gợi ý dàn ý', p.hint_outline], [3, 'Từ vựng gợi ý', p.hint_vocab]].filter((h) => (h[2] || '').trim()) : [];
+  const canSwitch = p && hasChart(p) && p.image_url;
   $app.innerHTML = `
     <div class="page-head"><div>
       <div class="row" style="gap:8px;margin-bottom:6px"><span class="live-status" id="lv-status"><span class="live-dot idle"></span> Đang kết nối…</span></div>
@@ -1870,6 +1873,20 @@ export async function viewLiveWatch(ctx) {
     <div class="write-layout">
       <aside class="prompt-pane">
         ${p ? `<div class="card"><h3 style="margin-top:0">📄 ${esc(p.title)}</h3><div class="prompt-text">${esc(p.prompt || '')}</div>${promptVisualHTML(p)}</div>` : ''}
+        ${p ? `<div class="card remote-card" style="margin-top:12px">
+          <h3 style="margin-top:0">🎛 Điều khiển màn hình học sinh</h3>
+          ${hintDefs.length ? `<div class="remote-sec"><strong>💡 Gợi ý</strong>
+            ${hintDefs.map(([lv, name]) => `<div class="remote-row"><span>Gợi ý ${lv}: ${name}</span><span class="remote-state" data-hstate="${lv}"></span>
+              <button type="button" class="btn ghost small" data-rhint="${lv}">Mở cho học sinh</button></div>`).join('')}</div>` : '<p class="small muted">Đề này chưa có gợi ý.</p>'}
+          ${canSwitch ? `<div class="remote-sec"><strong>📊 Biểu đồ</strong> <span class="small muted" id="lv-view"></span>
+            <div class="row" style="gap:6px;margin-top:6px"><button type="button" class="btn ghost small" data-rview="img">🖼 Cho xem ảnh gốc</button><button type="button" class="btn ghost small" data-rview="chart">👆 Mở biểu đồ gợi ý</button></div></div>` : ''}
+          ${tpls.length ? `<div class="remote-sec"><strong>📐 Gửi mẫu câu</strong>
+            <div class="row" style="gap:6px;margin-top:6px"><select id="lv-tpl" class="filter-select" style="flex:1;min-width:0">
+              ${tpls.map((t) => `<option value="${t.id}">${esc((t.category ? t.category + ' · ' : '') + t.section)}</option>`).join('')}</select>
+              <button type="button" class="btn ghost small" id="lv-tpl-prev">Xem</button><button type="button" class="btn small" id="lv-tpl-send">Gửi</button></div>
+            <div class="small muted" id="lv-tpl-sent" style="margin-top:4px"></div></div>` : ''}
+          <p class="small muted" style="margin:8px 0 0">Gợi ý do bạn mở được ghi là "Giáo viên mở", không tính vào số gợi ý học sinh tự dùng.</p>
+        </div>` : ''}
         <div class="card" style="margin-top:12px">
           <h3 style="margin-top:0">💬 Nhắn cho học sinh</h3>
           <textarea id="lv-note" rows="3" placeholder="vd: Overview chưa có xu hướng chính, xem lại nhé! (Enter để gửi, Shift+Enter xuống dòng)"></textarea>
@@ -1943,6 +1960,17 @@ export async function viewLiveWatch(ctx) {
       <span>⏱ ${mmss(snap.elapsed)}${snap.limit ? ` / ${mmss(snap.limit)}` : ''} ${over ? '<b class="over">quá giờ</b>' : ''}</span>
       <span>📝 ${snap.words} từ</span><span>📋 dán ${snap.paste}</span><span>↗️ rời trang ${snap.tabs}</span>${snap.guided ? '<span>🧩 viết theo khung</span>' : ''}`;
     if (!done) setStatus('<span class="live-dot"></span> Đang xem trực tiếp');
+    hintDefs.forEach(([lv]) => {
+      const own = (snap.hints || []).includes(lv), byT = (snap.teacherHints || []).includes(lv);
+      const el = document.querySelector(`[data-hstate="${lv}"]`);
+      if (el) el.innerHTML = own ? '<span class="badge">✅ HS tự mở</span>' : byT ? '<span class="badge graded">👩‍🏫 Bạn đã mở</span>' : '<span class="small muted">chưa mở</span>';
+      const b = document.querySelector(`[data-rhint="${lv}"]`);
+      if (b) b.disabled = own || byT;
+    });
+    const vw = document.getElementById('lv-view');
+    if (vw) vw.textContent = snap.view === 'chart' ? '· HS đang xem biểu đồ gợi ý' : '· HS đang xem ảnh gốc';
+    const ts = document.getElementById('lv-tpl-sent');
+    if (ts) ts.textContent = (snap.tpls || []).length ? 'Đã gửi: ' + snap.tpls.join(', ') : '';
   };
   const sentBox = document.getElementById('lv-sent');
   const sendNote = () => {
@@ -1956,6 +1984,24 @@ export async function viewLiveWatch(ctx) {
     toast('Đã gửi cho học sinh', 'ok', 1800);
   };
   document.getElementById('lv-send').addEventListener('click', sendNote);
+  $app.querySelectorAll('[data-rhint]').forEach((b) => b.addEventListener('click', () => {
+    ch.send({ type: 'broadcast', event: 'open-hint', payload: { lv: Number(b.dataset.rhint) } });
+    b.disabled = true;
+    toast(`Đã mở Gợi ý ${b.dataset.rhint} trên màn hình học sinh`, 'ok', 2000);
+  }));
+  $app.querySelectorAll('[data-rview]').forEach((b) => b.addEventListener('click', () => {
+    ch.send({ type: 'broadcast', event: 'show-view', payload: { view: b.dataset.rview } });
+  }));
+  const tplOf = () => tpls.find((t) => t.id === Number(document.getElementById('lv-tpl').value));
+  document.getElementById('lv-tpl-prev')?.addEventListener('click', () => {
+    const t = tplOf(); if (!t) return;
+    modal({ title: esc(t.section), wide: true, body: `<div class="tpl-lines">${templateLinesHTML(t.content)}</div>` });
+  });
+  document.getElementById('lv-tpl-send')?.addEventListener('click', () => {
+    const t = tplOf(); if (!t) return;
+    ch.send({ type: 'broadcast', event: 'send-tpl', payload: { section: t.section, content: t.content } });
+    toast(`Đã gửi "${t.section}" cho học sinh`, 'ok', 2200);
+  });
   document.getElementById('lv-note').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendNote(); } });
 
   ch.on('broadcast', { event: 'snap' }, ({ payload }) => applySnap(payload))
