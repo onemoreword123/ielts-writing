@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612031543';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041005';
 import {
   CRITERIA, TAGS, tagLabel, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, parseChartText, formatChartText, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612031543';
-import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612031543';
+} from './core.js?v=202612041005';
+import { parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS, cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag } from './feedback.js?v=202612041005';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -564,8 +564,16 @@ function chartSVG(chart, opts = {}) {
     g += `<text x="${L - 7}" y="${y(v) + 4}" font-size="11.5" text-anchor="end" fill="#555">${+v.toFixed(2)}</text>`;
   }
   if (chart.unit) g += `<text x="${L - 7}" y="${T - 12}" font-size="12" text-anchor="end" font-weight="700" fill="#555">${esc(chart.unit)}</text>`;
-  const ticks = new Set([b.xMin, b.xMax]);
-  for (let v = Math.ceil(b.xMin / b.xStep) * b.xStep; v <= b.xMax; v += b.xStep) ticks.add(v);
+  const xs = [...new Set(chart.series.flatMap((se) => se.points.map((pt) => pt[0])))].sort((a, c) => a - c);
+  const gaps = xs.slice(1).map((v, i) => +(v - xs[i]).toFixed(6));
+  let ticks;
+  if (xs.length >= 2 && xs.length <= 13 && gaps.every((gp) => gp === gaps[0])) {
+    ticks = new Set(xs); // mốc đều nhau (vd 1990, 1992…) → dùng đúng các năm có số liệu
+  } else {
+    const step = xs.every(Number.isInteger) ? Math.max(1, Math.round(b.xStep)) : b.xStep;
+    ticks = new Set([b.xMin, b.xMax]);
+    for (let v = Math.ceil(b.xMin / step) * step; v <= b.xMax; v += step) ticks.add(v);
+  }
   [...ticks].sort((a, c) => a - c).forEach((v, i, arr) => {
     if (i > 0 && x(v) - x(arr[i - 1]) < 28) return;
     g += `<text x="${x(v)}" y="${H - B + 18}" font-size="11.5" text-anchor="middle" fill="#555">${v}</text>`;
