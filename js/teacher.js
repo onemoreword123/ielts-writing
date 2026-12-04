@@ -2,15 +2,15 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041529';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612041529';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041542';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612041542';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612041529';
+} from './feedback.js?v=202612041542';
 import {
-  $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich,
-} from './app.js?v=202612041529';
+  $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
+} from './app.js?v=202612041542';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -1896,6 +1896,7 @@ export async function viewLiveWatch(ctx) {
       </aside>
       <div>
         <div class="info-box small" style="margin-bottom:10px">✏️ Bạn có thể <strong>sửa trực tiếp</strong> trong khung dưới đây. Chỗ sửa được gửi sang bài của học sinh sau khoảng nửa giây, đúng vị trí, kể cả khi học sinh đang gõ chỗ khác.</div>
+        <div id="lv-bs" hidden style="margin-bottom:12px"></div>
         <div id="lv-fields"><div class="empty">Đang chờ dữ liệu từ máy học sinh…<br><span class="small muted">Nếu lâu không thấy, có thể học sinh đã nộp bài hoặc rời trang.</span></div></div>
       </div>
     </div>`;
@@ -2004,7 +2005,32 @@ export async function viewLiveWatch(ctx) {
   });
   document.getElementById('lv-note').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendNote(); } });
 
-  ch.on('broadcast', { event: 'snap' }, ({ payload }) => applySnap(payload))
+  // ----- Brainstorming space: xem + sửa (chữ, định dạng, vẽ, tẩy)
+  let bsCtl = null, bsTypedAt = 0, bsTimer = null, bsPending = null;
+  const sendBsEdit = () => {
+    bsTimer = null;
+    ch.send({ type: 'broadcast', event: 'bs-edit', payload: { bs: bsCtl.get() } });
+  };
+  const applyBs = (bs) => {
+    if (!bs) return;
+    if (!bsCtl) {
+      const box = document.getElementById('lv-bs');
+      box.hidden = false;
+      box.innerHTML = brainstormBoxHTML();
+      box.querySelector('.bs-head .small').textContent = 'Bạn có thể gõ, định dạng, vẽ, tẩy: học sinh thấy ngay.';
+      bsCtl = mountBrainstorm(null, {
+        onChange: () => { bsTypedAt = Date.now(); if (bsTimer) clearTimeout(bsTimer); bsTimer = setTimeout(sendBsEdit, 600); },
+        onPaste: () => true,
+      });
+      bsCtl.enable();
+    }
+    // đang sửa → giữ lại, cập nhật sau khi ngừng tay
+    if (bsTimer || Date.now() - bsTypedAt < 1500) { bsPending = bs; return; }
+    bsPending = null;
+    bsCtl.set(bs, { width: Number(bs.w) || undefined });
+  };
+  ch.on('broadcast', { event: 'bs' }, ({ payload }) => applyBs(payload?.bs))
+    .on('broadcast', { event: 'snap' }, ({ payload }) => applySnap(payload))
     .on('broadcast', { event: 'submitted' }, ({ payload }) => {
       done = true;
       setStatus('✅ Học sinh đã nộp bài');
@@ -2022,6 +2048,7 @@ export async function viewLiveWatch(ctx) {
     if (!done && lastSnapAt && Date.now() - lastSnapAt > 60000) setStatus('<span class="live-dot idle"></span> Chưa thấy học sinh gõ thêm trong 1 phút');
   }, 10000);
   const ivFlush = setInterval(() => {
+    if (bsPending && !bsTimer && Date.now() - bsTypedAt >= 1500) { const b = bsPending; bsPending = null; bsCtl.set(b, { width: Number(b.w) || undefined }); }
     fields.forEach((f) => {
       if (f.pending !== null && !f.timer && Date.now() - f.typedAt >= 1500) { const t = f.pending; f.pending = null; f.el.value = t; f.base = t; }
     });
@@ -2029,6 +2056,7 @@ export async function viewLiveWatch(ctx) {
   onCleanup(() => {
     clearInterval(iv); clearInterval(ivFlush);
     fields.forEach((f) => { if (f.timer) { clearTimeout(f.timer); sendEdit(fields.indexOf(f)); } });
+    if (bsTimer) { clearTimeout(bsTimer); sendBsEdit(); }
     ch.send({ type: 'broadcast', event: 'unwatch', payload: {} });
     sb.removeChannel(ch);
   });

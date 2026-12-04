@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041529';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041542';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041529';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041529';
+} from './core.js?v=202612041542';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041542';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612041529');
+const loadTeacher = () => import('./teacher.js?v=202612041542');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -1140,6 +1140,15 @@ function mountBrainstorm(init, { onChange, onPaste }) {
   return {
     enable() { enabled = true; ed.contentEditable = 'true'; },
     get: data,
+    // Thay nội dung (dùng cho xem trực tiếp). width: cố định bề rộng để nét vẽ khớp với máy bên kia
+    set(bs, { width } = {}) {
+      if (width) inner.style.width = width + 'px';
+      const html = bs?.html ? cleanPaste(String(bs.html)) : '';
+      if (ed.innerHTML !== html) ed.innerHTML = html;
+      ink.length = 0;
+      (Array.isArray(bs?.ink) ? bs.ink : []).forEach((st) => { if (st && Array.isArray(st.p)) ink.push({ c: String(st.c || '#1f2937').slice(0, 9), p: st.p.map(Number), ...(st.e ? { e: 1 } : {}) }); });
+      size();
+    },
   };
 }
 // Xem lại (chỉ đọc) — cho học sinh xem lại & giáo viên khi chấm
@@ -1549,7 +1558,7 @@ async function viewWrite(ctx) {
   [ta, ...parts].forEach((el) => { el.addEventListener('paste', onPaste); el.addEventListener('drop', onPaste); });
   if (document.getElementById('bs-box')) {
     bsCtl = mountBrainstorm(d.bs, {
-      onChange: (bs) => { d.bs = bs; },
+      onChange: (bs) => { d.bs = bs; queueBs(); },
       onPaste: (e) => { onPaste(e); return pasteAllowed() && e.type === 'paste'; },
     });
   }
@@ -1595,6 +1604,15 @@ async function viewWrite(ctx) {
       hints: d.hints, teacherHints: d.teacherHints || [], view: document.getElementById('chart-box')?.hidden === false ? 'chart' : 'img',
       tpls: (d.teacherTpls || []).map((t) => t.section),
     } });
+  }
+  let bsTimer = null;
+  function sendBs() {
+    if (!liveCh || watchUntil < Date.now() || !bsCtl) return;
+    liveCh.send({ type: 'broadcast', event: 'bs', payload: { bs: bsCtl.get() } });
+  }
+  function queueBs() {
+    if (!liveCh || watchUntil < Date.now() || bsTimer) return;
+    bsTimer = setTimeout(() => { bsTimer = null; sendBs(); }, 700);
   }
   function queueSnap() {
     if (!liveCh || watchUntil < Date.now() || snapTimer) return;
@@ -1653,7 +1671,7 @@ async function viewWrite(ctx) {
       .on('broadcast', { event: 'watch' }, () => {
         const first = watchUntil < Date.now();
         watchUntil = Date.now() + 30000;
-        if (first) renderLive();
+        if (first) { renderLive(); sendBs(); }
         sendSnap();
       })
       .on('broadcast', { event: 'unwatch' }, () => { watchUntil = 0; renderLive(); })
@@ -1685,6 +1703,12 @@ async function viewWrite(ctx) {
         toast(`📐 Giáo viên gửi mẫu câu: ${section}`, 'ok', 4500);
         sendSnap();
       })
+      .on('broadcast', { event: 'bs-edit' }, ({ payload }) => {
+        if (!bsCtl || !payload?.bs) return;
+        bsCtl.set(payload.bs);
+        d.bs = bsCtl.get(); saveDraft(key, d);
+        if (Date.now() - editToastAt > 8000) { editToastAt = Date.now(); toast('✏️ Giáo viên vừa sửa ô Brainstorming của bạn', 'ok', 3500); }
+      })
       .on('broadcast', { event: 'show-view' }, ({ payload }) => {
         document.querySelector(`.pv-wrap [data-pv="${payload?.view === 'chart' ? 'chart' : 'img'}"]`)?.click();
         if (payload?.view === 'chart') toast('👆 Giáo viên mở biểu đồ gợi ý cho bạn', 'ok', 3500);
@@ -1706,6 +1730,7 @@ async function viewWrite(ctx) {
   onCleanup(() => {
     clearInterval(ivLive);
     if (snapTimer) clearTimeout(snapTimer);
+    if (bsTimer) clearTimeout(bsTimer);
     if (liveCh) { liveCh.send({ type: 'broadcast', event: 'left', payload: {} }); sb.removeChannel(liveCh); }
     if (started && !submitted) sb.from('live_sessions').delete().eq('student_id', state.user.id).then(() => {}, () => {});
   });
@@ -2157,5 +2182,5 @@ init();
 
 // Dùng chung với teacher.js
 export {
-  $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich,
+  $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
 };
