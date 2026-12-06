@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061705';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061709';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612061705';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061705';
+} from './core.js?v=202612061709';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061709';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612061705');
+const loadTeacher = () => import('./teacher.js?v=202612061709');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -2380,6 +2380,53 @@ async function init() {
 }
 
 init();
+
+// =====================================================================
+//  THANH KÉO CHIA ĐỀ / KHUNG VIẾT: kéo sang phải → đề to hơn, sang trái → khung viết rộng hơn
+//  Nhớ độ rộng trên máy này; bấm đúp vào thanh kéo để về mặc định.
+// =====================================================================
+const SPLIT_KEY = 'ielts.splitW';
+const SPLIT_MIN = 22, SPLIT_MAX = 72, SPLIT_DEF = 42;
+function attachSplitters(root = document) {
+  root.querySelectorAll('.write-layout:not(.has-split)').forEach((lay) => {
+    const left = lay.firstElementChild;
+    if (!left || !left.nextElementSibling) return;
+    lay.classList.add('has-split');
+    let w = Number(localStorage.getItem(SPLIT_KEY)) || SPLIT_DEF;
+    lay.style.setProperty('--lw', w + '%');
+    const h = document.createElement('div');
+    h.className = 'split-handle';
+    h.title = 'Kéo để chỉnh độ rộng khung đề / khung viết · bấm đúp để về mặc định';
+    h.innerHTML = '<span></span>';
+    left.after(h);
+    h.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      lay.classList.add('splitting');
+      const move = (ev) => {
+        const r = lay.getBoundingClientRect();
+        w = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, ((ev.clientX - r.left) / r.width) * 100));
+        lay.style.setProperty('--lw', w.toFixed(1) + '%');
+      };
+      const up = () => {
+        h.removeEventListener('pointermove', move);
+        lay.classList.remove('splitting');
+        try { localStorage.setItem(SPLIT_KEY, w.toFixed(1)); } catch { /* bỏ qua */ }
+        window.dispatchEvent(new Event('resize')); // biểu đồ, ô brainstorm tự vẽ lại theo bề rộng mới
+      };
+      h.addEventListener('pointermove', move);
+      h.addEventListener('pointerup', up, { once: true });
+      h.addEventListener('pointercancel', up, { once: true });
+    });
+    h.addEventListener('dblclick', () => {
+      w = SPLIT_DEF;
+      lay.style.setProperty('--lw', w + '%');
+      try { localStorage.removeItem(SPLIT_KEY); } catch { /* bỏ qua */ }
+      window.dispatchEvent(new Event('resize'));
+    });
+  });
+}
+new MutationObserver(() => attachSplitters($app)).observe($app, { childList: true, subtree: true });
 
 // Dùng chung với teacher.js
 export {

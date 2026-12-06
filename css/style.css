@@ -649,3 +649,13 @@ body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
 /* Kéo góc dưới để làm ô viết cao hơn (như ô chữ thường trước đây) */
 .essay-rich { resize: vertical; overflow: auto; }
 .essay.essay-rich, .g-ed, .lv-ed { max-height: none; }
+/* ---------- Thanh kéo chia khung đề / khung viết ---------- */
+.write-layout.has-split { grid-template-columns: minmax(0, var(--lw, 42%)) 14px minmax(0, 1fr); gap: 0 6px; }
+.split-handle { align-self: stretch; cursor: col-resize; display: flex; justify-content: center; touch-action: none; border-radius: 8px; min-height: 120px; }
+.split-handle span { width: 4px; border-radius: 4px; background: #e7e5e4; transition: background .15s; position: sticky; top: 45vh; height: 64px; margin-top: 40vh; }
+.split-handle:hover span, .splitting .split-handle span { background: #f97316; }
+.write-layout.splitting { user-select: none; cursor: col-resize; }
+@media (max-width: 900px) {
+  .write-layout.has-split { grid-template-columns: 1fr; gap: 20px; }
+  .split-handle { display: none; }
+}
