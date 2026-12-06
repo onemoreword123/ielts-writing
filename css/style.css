@@ -646,3 +646,6 @@ body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
 .g-ed:focus { outline: 2px solid #f9731633; border-color: #f97316; }
 .lv-ed { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-family: var(--serif); font-size: 1.05rem; line-height: 1.75; background: #fff; }
 .lv-ed:focus { outline: 2px solid #f9731633; border-color: #f97316; }
+/* Kéo góc dưới để làm ô viết cao hơn (như ô chữ thường trước đây) */
+.essay-rich { resize: vertical; overflow: auto; }
+.essay.essay-rich, .g-ed, .lv-ed { max-height: none; }
