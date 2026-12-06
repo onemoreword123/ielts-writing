@@ -622,3 +622,10 @@ body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
 .teacher-tpls { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 8px 12px; margin: 10px 0; }
 .teacher-tpls details { margin-top: 6px; }
 .teacher-tpls summary { cursor: pointer; font-weight: 700; }
+
+/* ---------- Biểu đồ cột theo thời gian ---------- */
+.dyn-bar .trend-line { opacity: .45; pointer-events: none; }
+.dyn-bar .trend-line.sel { opacity: 1; stroke-width: 4; stroke-dasharray: none; }
+.dyn-bar.interactive .bar-pt { cursor: pointer; }
+.dyn-bar.interactive .bar-pt:hover { filter: brightness(1.08); }
+.dyn-bar .bar-pt.sel { stroke: #111; stroke-width: 2.5; }

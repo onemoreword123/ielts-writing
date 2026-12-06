@@ -2,15 +2,15 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041542';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612041542';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061154';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612061154';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612041542';
+} from './feedback.js?v=202612061154';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
-} from './app.js?v=202612041542';
+} from './app.js?v=202612061154';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -919,7 +919,8 @@ export async function viewPromptEdit(ctx) {
         <summary><strong>📈 Biểu đồ bấm được (Line graph / Pie chart)</strong> <span class="small muted">: học sinh bấm vào biểu đồ để xem mẫu câu</span></summary>
         <p class="small muted" style="margin:8px 0"><b>Biểu đồ đường:</b> mỗi dòng một đường <code>Tên | màu | năm: giá trị, năm: giá trị, …</code> (màu có thể bỏ trống).<br>
         <b>Bảng:</b> <code>Loại: table</code>, <code>Đơn vị: hours</code>, <code>Cột: Women, Men</code>; mỗi bảng bắt đầu bằng <code># Tên bảng</code>, rồi mỗi dòng <code>Greece | 39.9, 42.5</code>.<br>
-        <b>Biểu đồ cột:</b> như bảng nhưng <code>Loại: bar</code>, thêm <code>Chiều: ngang</code> (hoặc <code>dọc</code>) và <code>Màu: Female #f5a000, Male #8fdab8</code>; mỗi dòng một nhóm <code>Marketing | 120, 80</code>.<br>
+        <b>Biểu đồ cột theo năm (dynamic):</b> viết như biểu đồ đường và thêm dòng <code>Hiển thị: cột</code>.<br>
+        <b>Biểu đồ cột so sánh (static):</b> như bảng nhưng <code>Loại: bar</code>, thêm <code>Chiều: ngang</code> (hoặc <code>dọc</code>) và <code>Màu: Female #f5a000, Male #8fdab8</code>; mỗi dòng một nhóm <code>Marketing | 120, 80</code>.<br>
         <b>Biểu đồ tròn:</b> thêm dòng <code>Loại: pie</code> và <code>Nhóm: 10–17 #1f3b6e, 18–34 #fbd23c, …</code>, rồi mỗi dòng một biểu đồ <code>Facebook | 14, 29, 30, 19, 8</code> (theo đúng thứ tự nhóm).<br>
         Để trống cả ô nếu không dùng. Có biểu đồ thì học sinh thấy biểu đồ này thay cho ảnh.</p>
         <textarea name="chart_text" id="chart-text" rows="6" style="font-family:monospace;font-size:.85rem" placeholder="Tiêu đề: Proportion of Population aged 65 years and over
@@ -1661,7 +1662,7 @@ export async function viewClassStats(ctx) {
 //  MẪU CÂU (học sinh xem; giáo viên soạn)
 // =====================================================================
 const PROMPT_CATS = {
-  task1: ['Dynamic', 'Static', 'Line graph', 'Bar chart', 'Pie chart', 'Table', 'Mixed charts', 'Map', 'Process'],
+  task1: ['Dynamic', 'Static', 'Line graph', 'Bar chart', 'Bar chart (Dynamic)', 'Pie chart', 'Table', 'Mixed charts', 'Map', 'Process'],
   task2: ['Opinion', 'Discussion', 'Advantages & Disadvantages', 'Problem & Solution', 'Two-part question'],
 };
 

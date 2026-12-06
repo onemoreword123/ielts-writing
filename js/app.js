@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612041542';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061154';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612041542';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612041542';
+} from './core.js?v=202612061154';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061154';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612041542');
+const loadTeacher = () => import('./teacher.js?v=202612061154');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -576,7 +576,7 @@ const STATIC_CATS = ['Pie chart', 'Bar chart', 'Table', 'Mixed charts', 'Static'
 const isPie = (c) => !!(c && c.type === 'pie');
 const isTable = (c) => !!(c && c.type === 'table');
 const isStaticChart = (c) => isPie(c) || isTable(c);
-const DYNAMIC_CATS = ['Line graph', 'Bar chart', 'Table', 'Mixed charts', 'Dynamic'];
+const DYNAMIC_CATS = ['Line graph', 'Bar chart', 'Bar chart (Dynamic)', 'Table', 'Mixed charts', 'Dynamic'];
 const NOW_YEAR = new Date().getFullYear();
 const hasChart = (p) => !!(p && p.chart && Array.isArray(p.chart.series) && p.chart.series.length);
 const fmtVal = (v, unit) => `${+Number(v).toFixed(2)}${unit === '%' ? '%' : unit ? ' ' + unit : ''}`;
@@ -606,16 +606,17 @@ function chartSVG(chart, opts = {}) {
     ticks = new Set([b.xMin, b.xMax]);
     for (let v = Math.ceil(b.xMin / step) * step; v <= b.xMax; v += step) ticks.add(v);
   }
-  [...ticks].sort((a, c) => a - c).forEach((v, i, arr) => {
+  if (chart.display !== 'bar') [...ticks].sort((a, c) => a - c).forEach((v, i, arr) => {
     if (i > 0 && x(v) - x(arr[i - 1]) < 28) return;
     g += `<text x="${x(v)}" y="${H - B + 18}" font-size="11.5" text-anchor="middle" fill="#555">${v}</text>`;
   });
   g += `<line x1="${L}" x2="${L}" y1="${T}" y2="${H - B}" stroke="#888"/><line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="#888"/>`;
-  if (NOW_YEAR > b.xMin && NOW_YEAR < b.xMax) {
+  if (chart.display !== 'bar' && NOW_YEAR > b.xMin && NOW_YEAR < b.xMax) {
     g += `<rect x="${x(NOW_YEAR)}" y="${T}" width="${x(b.xMax) - x(NOW_YEAR)}" height="${H - B - T}" fill="#fff7ed" opacity=".55"/>`;
     g += `<line x1="${x(NOW_YEAR)}" x2="${x(NOW_YEAR)}" y1="${T}" y2="${H - B}" stroke="#f59e0b" stroke-dasharray="4 4"/>`;
     g += `<text x="${x(NOW_YEAR) + 5}" y="${T + 13}" font-size="10.5" fill="#b45309">dự đoán →</text>`;
   }
+  if (chart.display === 'bar') return dynBarSVG(chart, { interactive, b, segments, points, g, W, H, L, R, T, B, xs, y });
   segments.forEach((sg, i) => {
     const c = chart.series[sg.series].color;
     g += `<line class="seg" data-seg="${i}" x1="${x(sg.x1)}" y1="${y(sg.y1)}" x2="${x(sg.x2)}" y2="${y(sg.y2)}" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`;
@@ -634,6 +635,32 @@ function chartSVG(chart, opts = {}) {
   }
   const legend = `<div class="chart-legend">${chart.series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>`;
   return `<svg class="chart line-chart ${interactive ? 'interactive' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(chart.title || 'Biểu đồ')}">${g}</svg>${legend}`;
+}
+
+// ---------- Biểu đồ cột theo thời gian (dynamic bar): cột nhóm theo năm ----------
+// Bấm vào CỘT = như bấm điểm (đầu, cuối, đỉnh, đáy); bấm vào ĐƯỜNG XU HƯỚNG mờ nối các cột cùng màu = tăng / giảm / ổn định
+function dynBarSVG(chart, { interactive, b, segments, points, g, W, H, L, R, T, B, xs, y }) {
+  const n = chart.series.length;
+  const slot = (W - L - R) / xs.length;
+  const barW = Math.min(30, (slot * 0.78) / n);
+  const cx = (si, xv) => L + slot * (xs.indexOf(xv) + 0.5) + (si - (n - 1) / 2) * barW;
+  const base = y(b.yMin);
+  xs.forEach((xv) => { g += `<text x="${L + slot * (xs.indexOf(xv) + 0.5)}" y="${H - B + 18}" font-size="11.5" text-anchor="middle" fill="#555">${xv}</text>`; });
+  points.forEach((pt, i) => {
+    const c = chart.series[pt.series].color;
+    const top = y(pt.y);
+    g += `<rect class="pt bar-pt" data-pt="${i}" x="${cx(pt.series, pt.x) - barW / 2 + 0.5}" y="${top}" width="${barW - 1}" height="${Math.max(1, base - top)}" fill="${c}"><title>${esc(chart.series[pt.series].name)} · ${pt.x}: ${fmtVal(pt.y, chart.unit)}</title></rect>`;
+  });
+  if (interactive) {
+    segments.forEach((sg, i) => {
+      const c = chart.series[sg.series].color;
+      const [x1, x2] = [cx(sg.series, sg.x1), cx(sg.series, sg.x2)];
+      g += `<line class="seg trend-line" data-seg="${i}" x1="${x1}" y1="${y(sg.y1)}" x2="${x2}" y2="${y(sg.y2)}" stroke="${c}" stroke-width="2" stroke-dasharray="5 4"/>`;
+      g += `<line class="seg-hit" data-seg="${i}" x1="${x1}" y1="${y(sg.y1)}" x2="${x2}" y2="${y(sg.y2)}" stroke="transparent" stroke-width="14"><title>Bấm để xem xu hướng (tăng / giảm)</title></line>`;
+    });
+  }
+  const legend = `<div class="chart-legend">${chart.series.map((s) => `<span><i style="background:${s.color};height:12px"></i>${esc(s.name)}</span>`).join('')}</div>`;
+  return `<svg class="chart line-chart dyn-bar ${interactive ? 'interactive' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(chart.title || 'Biểu đồ cột')}">${g}</svg>${legend}${interactive ? '<div class="small muted" style="margin-top:2px">Đường nét đứt nối các cột cùng màu là <b>đường xu hướng</b>: bấm vào để xem tăng / giảm.</div>' : ''}`;
 }
 
 // ---------- Biểu đồ tròn ----------
@@ -1270,8 +1297,10 @@ async function viewWrite(ctx) {
   const chartIsPie = hasChart(p) && isStaticChart(p.chart);
   const isDynamic = (hasChart(p) && !chartIsPie) || (!chartIsPie && DYNAMIC_CATS.includes(p.category));
   const isStatic = chartIsPie || STATIC_CATS.includes(p.category);
+  // Mẫu riêng của dạng đề (vd "Bar chart (Dynamic)") thay cho mẫu chung cùng loại (Dynamic / Static)
+  const ownKinds = new Set((tplRes.data || []).filter((t) => t.category && t.category === p.category && t.kind).map((t) => t.kind));
   const templates = (tplRes.data || []).filter((t) => !t.category || t.category === p.category
-    || (isDynamic && t.category === 'Dynamic') || (isStatic && t.category === 'Static'));
+    || (!(t.kind && ownKinds.has(t.kind)) && ((isDynamic && t.category === 'Dynamic') || (isStatic && t.category === 'Static'))));
   const tplByKind = {};
   templates.forEach((t) => { if (t.kind && !tplByKind[t.kind]) tplByKind[t.kind] = t; });
   const hasFuture = hasChart(p) && !chartIsPie && p.chart.series.some((s) => s.points.some((pt) => pt[0] > NOW_YEAR));
@@ -1309,7 +1338,7 @@ async function viewWrite(ctx) {
         ${hasChart(p) ? `
           ${p.image_url ? `<div class="pv-wrap">${viewSwitchHTML()}
             <img class="prompt-img pv-img" src="${esc(p.image_url)}" alt="Biểu đồ đề bài">
-            <div class="pv-hint small muted">💡 Muốn xem gợi ý cho từng ${chartIsPie ? (isTable(p.chart) ? (p.chart.display === 'bar' ? 'cột' : 'ô số liệu') : 'miếng') : 'đoạn, từng đường'}? Bấm <strong>👆 Biểu đồ gợi ý</strong> ở trên.</div>` : ''}
+            <div class="pv-hint small muted">💡 Muốn xem gợi ý cho từng ${chartIsPie ? (isTable(p.chart) ? (p.chart.display === 'bar' ? 'cột' : 'ô số liệu') : 'miếng') : p.chart.display === 'bar' ? 'cột, từng xu hướng' : 'đoạn, từng đường'}? Bấm <strong>👆 Biểu đồ gợi ý</strong> ở trên.</div>` : ''}
           <div class="chart-box ${p.image_url ? 'pv-chart' : ''}" id="chart-box" ${p.image_url ? 'hidden' : ''}>
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
@@ -1321,6 +1350,7 @@ async function viewWrite(ctx) {
               ? (isTable(p.chart)
                 ? p.chart.display === 'bar' ? '👆 <strong>Bấm vào một cột</strong> của biểu đồ để xem cột đó cao/thấp thứ mấy, chênh lệch với nhóm bên cạnh và mẫu câu phù hợp (mô tả, xếp hạng, so sánh, tương đồng).' : '👆 <strong>Bấm vào một ô số liệu</strong> trong bảng để xem ô đó cao/thấp thứ mấy, chênh lệch với cột bên cạnh, với mức trung bình, với bảng còn lại và mẫu câu phù hợp.'
                 : '👆 <strong>Bấm vào một miếng</strong> của biểu đồ tròn để xem số liệu, miếng đó đứng thứ mấy, so sánh với các biểu đồ khác và mẫu câu phù hợp (mô tả, xếp hạng, so sánh, tương đồng).')
+              : p.chart.display === 'bar' ? '👆 <strong>Bấm vào đường nét đứt</strong> nối các cột cùng màu để xem mẫu câu tăng, giảm, ổn định kèm số liệu. <strong>Bấm vào một cột</strong> để xem mẫu câu đạt đỉnh, chạm đáy, điểm đầu và điểm cuối.'
               : '👆 <strong>Bấm vào một đoạn đường</strong> trên biểu đồ để xem mẫu câu phù hợp (tăng, giảm, ổn định) kèm số liệu. <strong>Bấm vào một điểm</strong> để xem mẫu câu đạt đỉnh, chạm đáy, điểm đầu và điểm cuối.'}</div>
           </div>
           ${p.image_url ? '</div>' : ''}`

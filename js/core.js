@@ -181,6 +181,9 @@ export function parseChartText(text) {
   if (lines.some((l) => /^(nhóm|nhom|groups?)\s*:/i.test(l) || /^(loại|loai|type)\s*:\s*(pie|tròn|tron)/i.test(l))) return parsePieText(lines);
   const chart = { type: 'line', title: '', unit: '', series: [] };
   for (const line of lines) {
+    // "Hiển thị: cột" → vẽ thành biểu đồ cột theo năm (vẫn phân tích xu hướng như biểu đồ đường)
+    const disp = line.match(/^(hiển thị|hien thi|display)\s*:\s*(.*)$/i);
+    if (disp) { if (/bar|cột|cot/i.test(disp[2])) chart.display = 'bar'; continue; }
     const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit)\s*:\s*(.*)$/i);
     if (meta) {
       if (/^(tiêu đề|tieu de|title)$/i.test(meta[1])) chart.title = meta[2].trim();
@@ -332,6 +335,7 @@ export function formatChartText(chart) {
   }
   if (!chart || !Array.isArray(chart.series)) return '';
   const out = [];
+  if (chart.display === 'bar') out.push('Hiển thị: cột');
   if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
   if (chart.unit) out.push(`Đơn vị: ${chart.unit}`);
   chart.series.forEach((s) => out.push(`${s.name} | ${s.color} | ${s.points.map(([x, y]) => `${x}: ${y}`).join(', ')}`));
