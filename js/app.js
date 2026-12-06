@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061202';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061211';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612061202';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061202';
+} from './core.js?v=202612061211';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061211';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612061202');
+const loadTeacher = () => import('./teacher.js?v=202612061211');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -1228,6 +1228,131 @@ function richTextHTML(t) {
   return looksRich(t) ? `<div class="rich-view">${cleanPaste(t)}</div>` : `<div class="rich-view" style="white-space:pre-wrap">${esc(t)}</div>`;
 }
 // =====================================================================
+//  Ô VIẾT BÀI CÓ ĐỊNH DẠNG (in đậm, nghiêng, gạch chân, màu chữ, gạch đầu dòng)
+//  Bản chữ thường (đếm từ, chấm bài, thống kê) vẫn lấy từ phần chữ của ô.
+// =====================================================================
+const RT_TAGS = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', S: 's', STRIKE: 's', DEL: 's', DIV: 'div', P: 'div', BR: 'br', UL: 'ul', OL: 'ol', LI: 'li', SPAN: 'span', FONT: 'span' };
+const RT_COLOR = /^(#[0-9a-f]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/i;
+// Lọc HTML: chỉ giữ thẻ định dạng an toàn, giữ nguyên chữ (để vị trí chữ hai bên khớp nhau)
+function richClean(html) {
+  const src = new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
+  const out = document.createElement('div');
+  const walk = (from, to) => from.childNodes.forEach((n) => {
+    if (n.nodeType === 3) { to.appendChild(document.createTextNode(n.nodeValue)); return; }
+    if (n.nodeType !== 1) return;
+    const t = RT_TAGS[n.nodeName];
+    if (!t) { if (!/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|IMG|SVG|MATH|TEMPLATE|NOSCRIPT)$/i.test(n.nodeName)) walk(n, to); return; }
+    if (t === 'span') {
+      const c = String(n.style?.color || n.getAttribute('color') || '').trim();
+      if (!RT_COLOR.test(c)) { walk(n, to); return; }
+      const el = document.createElement('span'); el.style.color = c; walk(n, el); to.appendChild(el); return;
+    }
+    const el = document.createElement(t);
+    if (t !== 'br') walk(n, el);
+    to.appendChild(el);
+  });
+  walk(src, out);
+  return out.innerHTML;
+}
+const richNoColor = (html) => richClean(html).replace(/<span style="color:[^"]*">/g, '<span>');
+const richPlain = (el) => (el.innerText || '').replace(/ /g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+function flatText(el) {
+  let out = '';
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) out += w.currentNode.nodeValue;
+  return out.replace(/ /g, ' ');
+}
+const skeleton = (el) => el.innerHTML.replace(/>[^<]*</g, '><').replace(/^[^<]*/, '').replace(/[^>]*$/, '');
+const plainToRich = (t) => (t ? String(t).split('\n').map((l) => `<div>${l ? esc(l) : '<br>'}</div>`).join('') : '');
+// Vị trí con trỏ tính theo số ký tự chữ (bỏ qua thẻ)
+function caretFlat(el) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !el.contains(sel.anchorNode)) return null;
+  const r = sel.getRangeAt(0);
+  const pre = document.createRange(); pre.selectNodeContents(el); pre.setEnd(r.startContainer, r.startOffset);
+  const a = pre.toString().length;
+  pre.setEnd(r.endContainer, r.endOffset);
+  return [a, pre.toString().length];
+}
+function flatToPoint(el, off) {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let acc = 0, last = null;
+  while (w.nextNode()) {
+    const n = w.currentNode, L = n.nodeValue.length;
+    if (off <= acc + L) return [n, off - acc];
+    acc += L; last = n;
+  }
+  return last ? [last, last.nodeValue.length] : [el, el.childNodes.length];
+}
+function setCaretFlat(el, c) {
+  if (!c) return;
+  const r = document.createRange();
+  r.setStart(...flatToPoint(el, c[0])); r.setEnd(...flatToPoint(el, c[1]));
+  const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+}
+// Áp một chỗ sửa chữ (tính theo vị trí ký tự) vào ô có định dạng, giữ định dạng xung quanh
+function richSpliceAt(el, { from = 0, old = '', text = '', ctx: before = '' }) {
+  const v = flatText(el);
+  old = String(old); text = String(text); before = String(before);
+  let pos = -1;
+  if (v.substr(from, old.length) === old && v.slice(Math.max(0, from - before.length), from) === before) pos = from;
+  else {
+    const needle = before + old;
+    if (!needle) pos = Math.min(from, v.length);
+    else {
+      let bestD = Infinity;
+      for (let i = v.indexOf(needle); i >= 0; i = v.indexOf(needle, i + 1)) {
+        const at = i + before.length;
+        if (Math.abs(at - from) < bestD) { bestD = Math.abs(at - from); pos = at; }
+      }
+    }
+  }
+  if (pos < 0) return false;
+  const focused = document.activeElement === el;
+  const c = focused ? caretFlat(el) : null;
+  const r = document.createRange();
+  r.setStart(...flatToPoint(el, pos)); r.setEnd(...flatToPoint(el, pos + old.length));
+  r.deleteContents();
+  if (text) {
+    if (r.startContainer === el && !el.childNodes.length) el.appendChild(document.createTextNode(text));
+    else r.insertNode(document.createTextNode(text));
+  }
+  el.normalize();
+  if (c) {
+    const delta = text.length - old.length;
+    const adj = (x) => (x <= pos ? x : x >= pos + old.length ? x + delta : pos + text.length);
+    setCaretFlat(el, [adj(c[0]), adj(c[1])]);
+  }
+  return true;
+}
+const RT_COLORS = [['#111827', 'Đen'], ['#dc2626', 'Đỏ'], ['#2563eb', 'Xanh dương'], ['#16a34a', 'Xanh lá']];
+function richToolbarHTML() {
+  return `
+    <button type="button" data-rt="bold" title="In đậm (Ctrl+B)"><b>B</b></button>
+    <button type="button" data-rt="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>
+    <button type="button" data-rt="underline" title="Gạch chân (Ctrl+U)"><u>U</u></button>
+    <span class="bs-sep"></span>
+    ${RT_COLORS.map(([c, n]) => `<button type="button" class="bs-color" data-rtc="${c}" title="Chữ ${n}" style="--c:${c}"></button>`).join('')}
+    <span class="bs-sep"></span>
+    <button type="button" data-rt="insertUnorderedList" title="Gạch đầu dòng">• Gạch đầu dòng</button>
+    <button type="button" data-rt="removeFormat" title="Xoá định dạng">⌫</button>`;
+}
+// getEditor(): ô đang được chọn (ô cuối cùng người dùng bấm vào)
+function bindRichToolbar(bar, getEditor) {
+  bar.querySelectorAll('[data-rt],[data-rtc]').forEach((b) => {
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', () => {
+      const ed = getEditor();
+      if (!ed || ed.contentEditable !== 'true') return;
+      if (document.activeElement !== ed) ed.focus();
+      document.execCommand('styleWithCSS', false, false);
+      if (b.dataset.rtc) document.execCommand('foreColor', false, b.dataset.rtc);
+      else document.execCommand(b.dataset.rt, false, null);
+    });
+  });
+}
+
+// =====================================================================
 //  CHẾ ĐỘ VIẾT THEO KHUNG (bật theo lớp): Introduction / Overview / Body…
 // =====================================================================
 function guidedParts(p) {
@@ -1264,7 +1389,7 @@ function guidedPartsHTML(defs, templates) {
           ${tl.length > 1 ? `<div class="g-chips">${tl.map((t, j) => `<button type="button" class="chip-btn ${j ? '' : 'active'}" data-gt="${j}">${esc(t.section)}</button>`).join('')}</div>` : ''}
           ${tl.map((t, j) => `<div class="tpl-lines" data-gtc="${j}" ${j ? 'hidden' : ''}>${templateLinesHTML(t.content)}</div>`).join('')}
         </div>` : ''}
-        <textarea rows="${d.rows}" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="${esc(d.ph)}" disabled></textarea>
+        <div class="g-ed essay-rich" data-field="${i}" contenteditable="false" spellcheck="false" data-ph="${esc(d.ph)}" style="min-height:${(d.rows * 1.8).toFixed(1)}em"></div>
       </div>`;
   }).join('')}</div>`;
 }
@@ -1394,9 +1519,10 @@ async function viewWrite(ctx) {
           <button class="btn orange" id="submit" disabled>Nộp bài</button>
         </div>
         ${p.task_type === 'task1' ? brainstormBoxHTML() : ''}
-        <textarea class="essay" id="essay" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
-          placeholder="Bắt đầu viết bài của bạn ở đây…" disabled ${guided ? 'hidden' : ''}></textarea>
-        ${guided ? guidedPartsHTML(guidedParts(p), templates) : ''}
+        <textarea id="essay" hidden disabled></textarea>
+        <div class="rich-toolbar rt-bar" id="rt-bar">${richToolbarHTML()}</div>
+        ${guided ? guidedPartsHTML(guidedParts(p), templates)
+          : '<div class="essay essay-rich" data-field="0" contenteditable="false" spellcheck="false" data-ph="Bắt đầu viết bài của bạn ở đây…"></div>'}
         <div class="small muted" style="margin-top:6px">Bài được tự động lưu nháp trên máy này.</div>
 
         <div class="start-overlay" id="start-overlay">
@@ -1427,32 +1553,38 @@ async function viewWrite(ctx) {
   const $timerTotal = document.getElementById('timer-total');
   const $wc = document.getElementById('wc');
   const $mon = document.getElementById('monitor');
-  ta.value = d.content || '';
   let submitted = false;
   let bsCtl = null;
-  const parts = guided ? [...document.querySelectorAll('.g-part textarea')] : [];
-  const focusEd = () => {
-    if (!parts.length) { ta.focus(); return; }
-    (parts.find((x) => x === document.activeElement) || parts.find((x) => !x.value.trim()) || parts[parts.length - 1]).focus();
-  };
-  if (parts.length) {
-    const saved = Array.isArray(d.parts) && d.parts.length === parts.length ? d.parts : splitIntoParts(ta.value, parts.length);
-    parts.forEach((x, i) => { x.value = saved[i] || ''; });
-    const join = () => parts.map((x) => x.value.trim()).filter(Boolean).join('\n\n');
-    ta.value = join();
-    parts.forEach((x, i) => {
-      const pwc = x.closest('.g-part').querySelector('.g-wc');
-      const upd = () => { const n = countWords(x.value); pwc.textContent = n ? n + ' từ' : ''; };
-      upd();
-      x.addEventListener('input', (e) => {
-        d.parts = parts.map((y) => y.value);
-        ta.value = join();
-        upd();
-        ta.dispatchEvent(new InputEvent('input', { inputType: e.inputType || 'insertText' }));
-      });
-    });
-    bindGuidedParts(document.querySelector('.g-parts'));
+  // Các ô viết (1 ô, hoặc 4 ô khi viết theo khung). #essay ẩn = bản chữ thường để đếm từ, phát hiện dán, nộp bài
+  const fields = [...document.querySelectorAll('.essay-rich')];
+  const parts = guided ? fields : [];
+  let lastField = fields[0];
+  {
+    const savedHtml = Array.isArray(d.html) && d.html.length === fields.length ? d.html : null;
+    const plain = guided ? (Array.isArray(d.parts) && d.parts.length === fields.length ? d.parts : splitIntoParts(d.content || '', fields.length)) : [d.content || ''];
+    fields.forEach((f, i) => { f.innerHTML = savedHtml ? richClean(savedHtml[i]) : plainToRich(plain[i] || ''); });
   }
+  const joinPlain = () => fields.map(richPlain).filter(Boolean).join('\n\n');
+  const contentHtml = () => fields.map((f) => (richPlain(f) ? richClean(f.innerHTML) : '')).filter(Boolean).join('<div><br></div>');
+  ta.value = joinPlain();
+  fields.forEach((f) => {
+    const pwc = f.closest('.g-part')?.querySelector('.g-wc');
+    const upd = () => { if (pwc) { const n = countWords(richPlain(f)); pwc.textContent = n ? n + ' từ' : ''; } };
+    upd();
+    f.addEventListener('focus', () => { lastField = f; });
+    f.addEventListener('input', (e) => {
+      d.html = fields.map((x) => x.innerHTML);
+      if (guided) d.parts = fields.map(richPlain);
+      ta.value = joinPlain();
+      upd();
+      ta.dispatchEvent(new InputEvent('input', { inputType: e.inputType || 'insertText' }));
+    });
+  });
+  if (guided) bindGuidedParts(document.querySelector('.g-parts'));
+  bindRichToolbar(document.getElementById('rt-bar'), () => lastField);
+  const focusEd = () => {
+    (fields.find((x) => x === document.activeElement) || (guided ? fields.find((x) => !richPlain(x)) : null) || lastField || fields[0]).focus();
+  };
   let started = false;
   let warned5 = d.elapsed >= limit - 300;
   let warned0 = d.elapsed >= limit;
@@ -1541,7 +1673,7 @@ async function viewWrite(ctx) {
     saveDraft(key, d);
     document.getElementById('start-overlay').remove();
     ta.disabled = false;
-    parts.forEach((x) => { x.disabled = false; });
+    fields.forEach((x) => { x.contentEditable = 'true'; });
     bsCtl?.enable();
     document.getElementById('submit').disabled = false;
     let last = Date.now();
@@ -1604,14 +1736,24 @@ async function viewWrite(ctx) {
     e.preventDefault();
     toast('⚠️ Không được dán văn bản vào bài. Hãy tự viết!', 'warn', 4000);
   };
-  [ta, ...parts].forEach((el) => { el.addEventListener('paste', onPaste); el.addEventListener('drop', onPaste); });
+  ta.addEventListener('paste', onPaste);
+  fields.forEach((f) => {
+    // được phép dán: chỉ dán chữ thường (bỏ định dạng nguồn)
+    f.addEventListener('paste', (e) => {
+      onPaste(e);
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+    });
+    f.addEventListener('drop', (e) => { onPaste(e); e.preventDefault(); });
+  });
   if (document.getElementById('bs-box')) {
     bsCtl = mountBrainstorm(d.bs, {
       onChange: (bs) => { d.bs = bs; queueBs(); },
       onPaste: (e) => { onPaste(e); return pasteAllowed() && e.type === 'paste'; },
     });
   }
-  [ta, ...parts].forEach((el) => el.addEventListener('beforeinput', (e) => {
+  [ta, ...fields].forEach((el) => el.addEventListener('beforeinput', (e) => {
     if (/^insertFrom(Paste|Drop|PasteAsQuotation)/.test(e.inputType || '') && !pasteAllowed()) e.preventDefault();
   }));
   let prevLen = ta.value.length;
@@ -1636,9 +1778,10 @@ async function viewWrite(ctx) {
   //  Chỉ gửi nội dung khi giáo viên đang mở xem → không tốn băng thông lúc bình thường.
   let liveCh = null, watchUntil = 0, snapTimer = null, editToastAt = 0;
   const liveBox = document.getElementById('live-box');
-  const liveFields = () => (parts.length
-    ? parts.map((x) => ({ label: x.closest('.g-part').querySelector('.g-head strong').textContent, text: x.value }))
-    : [{ label: 'Bài viết', text: ta.value }]);
+  const liveFields = () => fields.map((x) => ({
+    label: guided ? x.closest('.g-part').querySelector('.g-head strong').textContent : 'Bài viết',
+    text: richPlain(x), html: richClean(x.innerHTML),
+  }));
   const renderLive = () => {
     const watching = watchUntil > Date.now();
     const notes = d.liveNotes || [];
@@ -1667,35 +1810,31 @@ async function viewWrite(ctx) {
     if (!liveCh || watchUntil < Date.now() || snapTimer) return;
     snapTimer = setTimeout(() => { snapTimer = null; sendSnap(); }, 600);
   }
-  // Áp một chỗ sửa của giáo viên vào đúng vị trí, kể cả khi học sinh vừa gõ thêm
-  const applyTeacherEdit = ({ field = 0, from = 0, old = '', text = '', ctx: before = '' }) => {
-    const el = parts.length ? parts[field] : ta;
-    if (!el) return false;
-    const v = el.value;
-    old = String(old); text = String(text); before = String(before);
-    let pos = -1;
-    if (v.substr(from, old.length) === old && v.slice(Math.max(0, from - before.length), from) === before) pos = from;
-    else {
-      const needle = before + old;
-      if (!needle) pos = Math.min(from, v.length);
-      else {
-        let bestD = Infinity;
-        for (let i = v.indexOf(needle); i >= 0; i = v.indexOf(needle, i + 1)) {
-          const at = i + before.length;
-          if (Math.abs(at - from) < bestD) { bestD = Math.abs(at - from); pos = at; }
-        }
-      }
-    }
-    if (pos < 0) return false;
-    const focused = document.activeElement === el;
-    const [s0, s1] = [el.selectionStart, el.selectionEnd];
-    el.value = v.slice(0, pos) + text + v.slice(pos + old.length);
-    const delta = text.length - old.length;
-    const adj = (c) => (c <= pos ? c : c >= pos + old.length ? c + delta : pos + text.length);
-    if (focused) el.setSelectionRange(adj(s0), adj(s1));
+  // Áp chỗ sửa của giáo viên vào đúng vị trí, kể cả khi học sinh vừa gõ thêm
+  const afterTeacherEdit = (el) => {
     teacherEdit = true;
     try { el.dispatchEvent(new InputEvent('input', { inputType: 'insertReplacementText' })); } finally { teacherEdit = false; }
     d.content = ta.value; saveDraft(key, d);
+  };
+  const applyTeacherEdit = (pl) => {
+    const el = fields[pl.field || 0];
+    if (!el || !richSpliceAt(el, pl)) return false;
+    afterTeacherEdit(el);
+    return true;
+  };
+  const applyTeacherHtml = (pl) => {
+    const el = fields[pl.field || 0];
+    if (!el) return false;
+    // học sinh vừa gõ thêm sau khi giáo viên lấy bản → không ghi đè, báo giáo viên làm lại
+    if (typeof pl.baseFlat === 'string' && flatText(el) !== pl.baseFlat) {
+      liveCh?.send({ type: 'broadcast', event: 'edit-conflict', payload: { field: pl.field || 0 } });
+      return false;
+    }
+    const focused = document.activeElement === el;
+    const c = focused ? caretFlat(el) : null;
+    el.innerHTML = richClean(String(pl.html || ''));
+    if (c) setCaretFlat(el, c.map((x) => Math.min(x, flatText(el).length)));
+    afterTeacherEdit(el);
     return true;
   };
   const renderTeacherTpls = () => {
@@ -1761,6 +1900,13 @@ async function viewWrite(ctx) {
       .on('broadcast', { event: 'show-view' }, ({ payload }) => {
         document.querySelector(`.pv-wrap [data-pv="${payload?.view === 'chart' ? 'chart' : 'img'}"]`)?.click();
         if (payload?.view === 'chart') toast('👆 Giáo viên mở biểu đồ gợi ý cho bạn', 'ok', 3500);
+        sendSnap();
+      })
+      .on('broadcast', { event: 'html-edit' }, ({ payload }) => {
+        if (applyTeacherHtml(payload || {}) && Date.now() - editToastAt > 8000) {
+          editToastAt = Date.now();
+          toast('✏️ Giáo viên vừa sửa bài của bạn', 'ok', 3500);
+        }
         sendSnap();
       })
       .on('broadcast', { event: 'edit' }, ({ payload }) => {
@@ -1861,7 +2007,13 @@ async function viewWrite(ctx) {
       reading_sec: d.readingSec || 0,
     };
     if (bsCtl) { const bs = bsCtl.get(); if (bsHasContent(bs)) row.brainstorm = bs; }
+    const html = contentHtml();
+    if (/<(b|i|u|s|span|ul|ol)\b/.test(html)) row.content_html = html; // chỉ lưu khi có định dạng
     let { data, error: err } = await sb.from('submissions').insert(row).select('id').single();
+    if (err && /content_html/.test(err.message)) {
+      delete row.content_html;
+      ({ data, error: err } = await sb.from('submissions').insert(row).select('id').single());
+    }
     if (err && /brainstorm/.test(err.message)) {
       delete row.brainstorm; // CSDL chưa có cột brainstorm → nộp bài không kèm ô nháp
       ({ data, error: err } = await sb.from('submissions').insert(row).select('id').single());
@@ -1963,7 +2115,7 @@ async function viewResult(ctx) {
       </div>
       ${feedbackLegendHTML()}
       <div id="fb-view">${feedbackHTML(fbRows)}</div>
-      <div id="fb-orig" class="essay-view own-writing" hidden>${esc(s.content)}</div>
+      <div id="fb-orig" class="essay-view own-writing ${s.content_html ? 'rich' : ''}" hidden>${s.content_html ? richClean(s.content_html) : esc(s.content)}</div>
     </div>` : `
     <div class="grade-layout stack">
       <div>
@@ -2232,4 +2384,5 @@ init();
 // Dùng chung với teacher.js
 export {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
+  richClean, richNoColor, richPlain, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
 };

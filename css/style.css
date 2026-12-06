@@ -633,3 +633,16 @@ body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
 .data-chips span.me { background: #fef3c7; border-color: #fcd34d; }
 .rank-tpl { margin-top: 8px; }
 .rank-tpl summary { cursor: pointer; font-weight: 700; color: #3730a3; }
+/* ---------- Ô viết bài có định dạng ---------- */
+.rt-bar { border-radius: 10px; border: 1px solid var(--line); margin-bottom: 8px; position: sticky; top: 64px; z-index: 5; }
+.essay-rich { outline: none; overflow-wrap: anywhere; cursor: text; }
+.essay.essay-rich { font-family: var(--serif); font-size: 1.08rem; line-height: 1.75; min-height: 62vh; padding: 20px 22px; border-radius: var(--radius); border: 1px solid var(--line); background: #fff; white-space: normal; }
+.essay-rich[contenteditable="false"] { background: #fbfaf7; cursor: default; }
+.essay-rich:empty::before { content: attr(data-ph); color: #a8a29e; }
+.essay-rich ul, .essay-view.rich ul, .fb2 ul { margin: 4px 0 4px 1.4em; padding: 0; }
+.essay-rich ol, .essay-view.rich ol { margin: 4px 0 4px 1.6em; padding: 0; }
+.essay-view.rich { white-space: normal; }
+.g-ed { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-family: var(--serif); font-size: 1.06rem; line-height: 1.75; background: #fffefb; }
+.g-ed:focus { outline: 2px solid #f9731633; border-color: #f97316; }
+.lv-ed { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-family: var(--serif); font-size: 1.05rem; line-height: 1.75; background: #fff; }
+.lv-ed:focus { outline: 2px solid #f9731633; border-color: #f97316; }

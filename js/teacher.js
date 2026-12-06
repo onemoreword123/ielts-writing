@@ -2,15 +2,16 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061202';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612061202';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061211';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612061211';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612061202';
+} from './feedback.js?v=202612061211';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
-} from './app.js?v=202612061202';
+  richClean, richNoColor, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
+} from './app.js?v=202612061211';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -231,7 +232,7 @@ export async function viewGrade(ctx) {
           <div class="small muted" style="margin-bottom:4px">Xem trước: học sinh sẽ thấy đúng như dưới đây.</div>
           ${feedbackLegendHTML()}
           <div id="fb-preview"></div>
-          <details style="margin-top:10px"><summary class="small">Bài gốc của học sinh</summary><div class="essay-view" style="margin-top:6px">${esc(s.content)}</div></details>
+          <details style="margin-top:10px"><summary class="small">Bài gốc của học sinh</summary><div class="essay-view ${s.content_html ? 'rich' : ''}" style="margin-top:6px">${s.content_html ? richClean(s.content_html) : esc(s.content)}</div></details>
         </div>
         <div id="mode-mark" hidden>
           <div class="info-box" style="margin:0 0 10px">🖱️ <strong>Bôi đen</strong> một từ/câu trong bài để đánh dấu lỗi. Bấm vào chỗ đã tô màu để xem lỗi.</div>
@@ -442,7 +443,9 @@ export async function viewGrade(ctx) {
   let directDirty = false;
   let savedRange = null;
   let lastTag = 'TA';
-  const originalHTML = () => (s.content || '').split(/\n+/).map((x) => x.trim()).filter(Boolean).map((x) => `<p>${esc(x)}</p>`).join('');
+  const originalHTML = () => (s.content_html
+    ? richNoColor(s.content_html)
+    : (s.content || '').split(/\n+/).map((x) => x.trim()).filter(Boolean).map((x) => `<p>${esc(x)}</p>`).join(''));
   const loadDoc = () => {
     const d = isDocFb ? docToEditor(fbRows) : null;
     ed.innerHTML = d ? d.html : originalHTML();
@@ -1896,7 +1899,7 @@ export async function viewLiveWatch(ctx) {
         </div>
       </aside>
       <div>
-        <div class="info-box small" style="margin-bottom:10px">✏️ Bạn có thể <strong>sửa trực tiếp</strong> trong khung dưới đây. Chỗ sửa được gửi sang bài của học sinh sau khoảng nửa giây, đúng vị trí, kể cả khi học sinh đang gõ chỗ khác.</div>
+        <div class="info-box small" style="margin-bottom:10px">✏️ Bạn có thể <strong>sửa trực tiếp</strong> trong khung dưới đây, kể cả in đậm, nghiêng, đổi màu chữ, gạch đầu dòng. Chỗ sửa chữ được gửi sang bài học sinh sau khoảng nửa giây, đúng vị trí, kể cả khi học sinh đang gõ chỗ khác.</div>
         <div id="lv-bs" hidden style="margin-bottom:12px"></div>
         <div id="lv-fields"><div class="empty">Đang chờ dữ liệu từ máy học sinh…<br><span class="small muted">Nếu lâu không thấy, có thể học sinh đã nộp bài hoặc rời trang.</span></div></div>
       </div>
@@ -1913,26 +1916,43 @@ export async function viewLiveWatch(ctx) {
   const sendEdit = (i) => {
     const f = fields[i];
     f.timer = null;
-    const base = f.base, cur = f.el.value;
-    if (base === cur) return;
-    let a = 0;
-    while (a < base.length && a < cur.length && base[a] === cur[a]) a++;
-    let b = 0;
-    while (b < base.length - a && b < cur.length - a && base[base.length - 1 - b] === cur[cur.length - 1 - b]) b++;
-    ch.send({ type: 'broadcast', event: 'edit', payload: {
-      field: i, from: a, old: base.slice(a, base.length - b), text: cur.slice(a, cur.length - b), ctx: base.slice(Math.max(0, a - 20), a),
-    } });
-    f.base = cur;
+    const cur = flatText(f.el), sk = skeleton(f.el);
+    if (sk !== f.baseSkel) {
+      // đổi định dạng / xuống dòng / gạch đầu dòng → gửi cả ô
+      ch.send({ type: 'broadcast', event: 'html-edit', payload: { field: i, html: richClean(f.el.innerHTML), baseFlat: f.baseFlat } });
+    } else if (cur !== f.baseFlat) {
+      const base = f.baseFlat;
+      let a = 0;
+      while (a < base.length && a < cur.length && base[a] === cur[a]) a++;
+      let b = 0;
+      while (b < base.length - a && b < cur.length - a && base[base.length - 1 - b] === cur[cur.length - 1 - b]) b++;
+      ch.send({ type: 'broadcast', event: 'edit', payload: {
+        field: i, from: a, old: base.slice(a, base.length - b), text: cur.slice(a, cur.length - b), ctx: base.slice(Math.max(0, a - 20), a),
+      } });
+    }
+    f.baseFlat = cur; f.baseSkel = sk;
   };
+  let lastEd = null;
+  const setField = (f, html) => {
+    if (f.el.innerHTML === html) { f.baseFlat = flatText(f.el); f.baseSkel = skeleton(f.el); return; }
+    const focused = document.activeElement === f.el;
+    const c = focused ? caretFlat(f.el) : null;
+    f.el.innerHTML = html;
+    if (c) setCaretFlat(f.el, c.map((x) => Math.min(x, flatText(f.el).length)));
+    f.baseFlat = flatText(f.el); f.baseSkel = skeleton(f.el);
+  };
+  const fdHtml = (fd) => richClean(fd.html != null ? fd.html : plainToRich(fd.text));
   const build = (snap) => {
     const box = document.getElementById('lv-fields');
-    box.innerHTML = snap.fields.map((fd, i) => `
+    box.innerHTML = `<div class="rich-toolbar rt-bar" id="lv-rt">${richToolbarHTML()}</div>` + snap.fields.map((fd, i) => `
       <div class="g-part"><div class="g-head"><strong>${esc(fd.label)}</strong><span class="g-wc small muted" data-lwc="${i}"></span></div>
-        <textarea class="lv-ta" data-lf="${i}" rows="${snap.fields.length > 1 ? 5 : 16}" spellcheck="false"></textarea></div>`).join('');
+        <div class="lv-ed essay-rich" data-lf="${i}" contenteditable="true" spellcheck="false" style="min-height:${snap.fields.length > 1 ? 7 : 24}em"></div></div>`).join('');
     fields = snap.fields.map((fd, i) => {
       const el = box.querySelector(`[data-lf="${i}"]`);
-      const f = { el, base: fd.text, typedAt: 0, timer: null, pending: null };
-      el.value = fd.text;
+      const f = { el, baseFlat: '', baseSkel: '', typedAt: 0, timer: null, pending: null };
+      el.innerHTML = fdHtml(fd);
+      f.baseFlat = flatText(el); f.baseSkel = skeleton(el);
+      el.addEventListener('focus', () => { lastEd = el; });
       el.addEventListener('input', () => {
         f.typedAt = Date.now();
         if (f.timer) clearTimeout(f.timer);
@@ -1940,6 +1960,8 @@ export async function viewLiveWatch(ctx) {
       });
       return f;
     });
+    lastEd = fields[0]?.el || null;
+    bindRichToolbar(document.getElementById('lv-rt'), () => lastEd);
   };
   const applySnap = (snap) => {
     if (!snap || !Array.isArray(snap.fields)) return;
@@ -1949,13 +1971,9 @@ export async function viewLiveWatch(ctx) {
       const f = fields[i];
       document.querySelector(`[data-lwc="${i}"]`).textContent = countWords(fd.text) + ' từ';
       // giáo viên đang gõ ở ô này → giữ lại, cập nhật sau khi dừng gõ
-      if (f.timer || Date.now() - f.typedAt < 1500) { f.pending = fd.text; return; }
+      if (f.timer || Date.now() - f.typedAt < 1500) { f.pending = fdHtml(fd); return; }
       f.pending = null;
-      if (f.el.value === fd.text) { f.base = fd.text; return; }
-      const focused = document.activeElement === f.el;
-      const [s0, s1] = [f.el.selectionStart, f.el.selectionEnd];
-      f.el.value = fd.text; f.base = fd.text;
-      if (focused) f.el.setSelectionRange(Math.min(s0, fd.text.length), Math.min(s1, fd.text.length));
+      setField(f, fdHtml(fd));
     });
     const over = snap.limit && snap.elapsed > snap.limit;
     document.getElementById('lv-stats').innerHTML = `
@@ -2036,7 +2054,12 @@ export async function viewLiveWatch(ctx) {
       done = true;
       setStatus('✅ Học sinh đã nộp bài');
       document.getElementById('lv-fields').insertAdjacentHTML('afterbegin', `<div class="info-box" style="margin-bottom:10px">✅ Học sinh vừa nộp bài. <a href="#/t/grade/${Number(payload?.id)}">Mở trang chấm bài →</a></div>`);
-      fields.forEach((f) => { f.el.disabled = true; });
+      fields.forEach((f) => { f.el.contentEditable = 'false'; });
+    })
+    .on('broadcast', { event: 'edit-conflict' }, ({ payload }) => {
+      const f = fields[Number(payload?.field) || 0];
+      if (f) { f.typedAt = 0; if (f.timer) { clearTimeout(f.timer); f.timer = null; } }
+      toast('Học sinh vừa gõ đúng lúc bạn đổi định dạng, nên định dạng chưa được áp dụng (không mất chữ nào). Khung đã cập nhật: hãy làm lại.', 'warn', 6000);
     })
     .on('broadcast', { event: 'left' }, () => { if (!done) setStatus('<span class="live-dot idle"></span> Học sinh đã rời trang viết bài (bài nháp vẫn được lưu trên máy học sinh)'); })
     .subscribe((status) => {
@@ -2051,7 +2074,7 @@ export async function viewLiveWatch(ctx) {
   const ivFlush = setInterval(() => {
     if (bsPending && !bsTimer && Date.now() - bsTypedAt >= 1500) { const b = bsPending; bsPending = null; bsCtl.set(b, { width: Number(b.w) || undefined }); }
     fields.forEach((f) => {
-      if (f.pending !== null && !f.timer && Date.now() - f.typedAt >= 1500) { const t = f.pending; f.pending = null; f.el.value = t; f.base = t; }
+      if (f.pending !== null && !f.timer && Date.now() - f.typedAt >= 1500) { const t = f.pending; f.pending = null; setField(f, t); }
     });
   }, 1000);
   onCleanup(() => {
