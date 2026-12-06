@@ -2,15 +2,15 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061154';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612061154';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061159';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612061159';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612061154';
+} from './feedback.js?v=202612061159';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
-} from './app.js?v=202612061154';
+} from './app.js?v=202612061159';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -280,7 +280,7 @@ export async function viewGrade(ctx) {
             <div class="row" id="ann-crit" style="gap:6px">${Object.keys(CRITERIA).map((c) =>
               `<button type="button" class="btn small ghost" data-c="${c}" style="border-color:${CRITERIA[c].color};color:${CRITERIA[c].color}">${c}</button>`).join('')}</div></div>
           <div class="field"><label>Loại lỗi</label><select id="ann-tag"></select></div>
-          <div class="field"><label>Sửa thành (câu/từ đúng)</label><input type="text" id="ann-corr" placeholder="vd: has increased significantly"></div>
+          <div class="field"><label>Sửa thành (câu/từ đúng)</label><input type="text" id="ann-corr" placeholder="vd: increased significantly"></div>
           <div class="field"><label>Giải thích</label><textarea id="ann-expl" rows="3" placeholder="Vì sao sai, quy tắc cần nhớ…"></textarea>
             <div class="suggestions" id="ann-sugg"></div></div>
           <div class="row" style="margin-top:12px"><button class="btn" id="ann-save">Lưu lỗi</button><button class="btn ghost" id="ann-cancel">Huỷ</button></div>

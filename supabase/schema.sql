@@ -392,7 +392,7 @@ Kết bài: Nhắc lại quan điểm + tóm tắt 2 ý chính.',
 
     pid := currval(pg_get_serial_sequence('public.prompts', 'id'));
     insert into public.prompt_answers (prompt_id, model_answer) values (pid,
-'In recent years, the number of people working remotely has risen sharply, and this has sparked debate about whether the arrangement truly benefits employees. While I accept that working from home has certain drawbacks, I largely agree that its advantages are more significant.
+'In the early 2020s, the number of people working remotely rose sharply, and this sparked debate about whether the arrangement truly benefits employees. While I accept that working from home has certain drawbacks, I largely agree that its advantages are more significant.
 
 The most obvious benefit of remote work is the time and money it saves. Employees no longer need to spend hours commuting through congested traffic, which in large cities can easily consume two hours a day. This time can instead be devoted to rest, exercise or family, leading to a healthier work-life balance. Furthermore, avoiding the daily journey reduces stress and expenses such as fuel and parking, so workers often feel more energetic and focused when they begin their tasks.
 
@@ -441,7 +441,7 @@ Overall, the library became considerably more popular among children and older a
 
 In 2015, the 13–24 age group made up the largest share of visitors, at about 5,200, followed closely by those aged 25–59 with roughly 4,600. Visitors under 13 numbered around 3,000, while the over-60s were the smallest group, at approximately 2,400.
 
-By 2025, the picture had changed noticeably. The number of visitors aged 60 and over more than doubled to about 5,600, making this the largest group. Children under 13 also rose, reaching around 4,100. By contrast, teenage and young adult visitors dropped to approximately 3,500, and the 25–59 group declined to about 3,800.');
+In 2025, the picture was noticeably different. The number of visitors aged 60 and over more than doubled to about 5,600, making this the largest group. Children under 13 also rose, reaching around 4,100. By contrast, teenage and young adult visitors dropped to approximately 3,500, and the 25–59 group declined to about 3,800.');
   end if;
 end $$;
 
@@ -453,7 +453,7 @@ begin
     insert into public.sentence_templates (task_type, category, section, content, sort_order) values
     ('task2', '', 'Mở bài – viết lại đề (paraphrase)',
 'It is often argued that [viết lại ý của đề].
-In recent years, [chủ đề] has become a topic of considerable debate.
+Nowadays, [chủ đề] is a topic of considerable debate.
 Many people believe that [quan điểm A], while others contend that [quan điểm B].', 10),
     ('task2', '', 'Câu chủ đề (topic sentence)',
 'The main reason why [X] is that [lý do].
@@ -518,7 +518,7 @@ To the north of [X], a new [Y] was constructed.', 50),
     ('task1', 'Process', 'Mô tả quy trình',
 'The process consists of [số] main stages, beginning with [bước đầu] and ending with [bước cuối].
 First, [đối tượng] is [V3].
-Once this has been done, [bước tiếp theo].
+Once this is done, [bước tiếp theo].
 Finally, [bước cuối].', 50);
   end if;
 end $$;
