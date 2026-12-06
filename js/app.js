@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061159';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061202';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612061159';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061159';
+} from './core.js?v=202612061202';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061202';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612061159');
+const loadTeacher = () => import('./teacher.js?v=202612061202');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -646,19 +646,23 @@ function dynBarSVG(chart, { interactive, b, segments, points, g, W, H, L, R, T, 
   const cx = (si, xv) => L + slot * (xs.indexOf(xv) + 0.5) + (si - (n - 1) / 2) * barW;
   const base = y(b.yMin);
   xs.forEach((xv) => { g += `<text x="${L + slot * (xs.indexOf(xv) + 0.5)}" y="${H - B + 18}" font-size="11.5" text-anchor="middle" fill="#555">${xv}</text>`; });
+  // thứ tự vẽ: vùng bấm xu hướng (dưới) → cột (bấm được, nằm trên) → nét đứt xu hướng (chỉ để nhìn)
+  let hits = '', lines = '';
+  if (interactive) {
+    segments.forEach((sg, i) => {
+      const c = chart.series[sg.series].color;
+      const [x1, x2] = [cx(sg.series, sg.x1), cx(sg.series, sg.x2)];
+      hits += `<line class="seg-hit" data-seg="${i}" x1="${x1}" y1="${y(sg.y1)}" x2="${x2}" y2="${y(sg.y2)}" stroke="transparent" stroke-width="14"><title>Bấm để xem xu hướng (tăng / giảm)</title></line>`;
+      lines += `<line class="seg trend-line" data-seg="${i}" x1="${x1}" y1="${y(sg.y1)}" x2="${x2}" y2="${y(sg.y2)}" stroke="${c}" stroke-width="2" stroke-dasharray="5 4"/>`;
+    });
+  }
+  g += hits;
   points.forEach((pt, i) => {
     const c = chart.series[pt.series].color;
     const top = y(pt.y);
     g += `<rect class="pt bar-pt" data-pt="${i}" x="${cx(pt.series, pt.x) - barW / 2 + 0.5}" y="${top}" width="${barW - 1}" height="${Math.max(1, base - top)}" fill="${c}"><title>${esc(chart.series[pt.series].name)} · ${pt.x}: ${fmtVal(pt.y, chart.unit)}</title></rect>`;
   });
-  if (interactive) {
-    segments.forEach((sg, i) => {
-      const c = chart.series[sg.series].color;
-      const [x1, x2] = [cx(sg.series, sg.x1), cx(sg.series, sg.x2)];
-      g += `<line class="seg trend-line" data-seg="${i}" x1="${x1}" y1="${y(sg.y1)}" x2="${x2}" y2="${y(sg.y2)}" stroke="${c}" stroke-width="2" stroke-dasharray="5 4"/>`;
-      g += `<line class="seg-hit" data-seg="${i}" x1="${x1}" y1="${y(sg.y1)}" x2="${x2}" y2="${y(sg.y2)}" stroke="transparent" stroke-width="14"><title>Bấm để xem xu hướng (tăng / giảm)</title></line>`;
-    });
-  }
+  g += lines;
   const legend = `<div class="chart-legend">${chart.series.map((s) => `<span><i style="background:${s.color};height:12px"></i>${esc(s.name)}</span>`).join('')}</div>`;
   return `<svg class="chart line-chart dyn-bar ${interactive ? 'interactive' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(chart.title || 'Biểu đồ cột')}">${g}</svg>${legend}${interactive ? '<div class="small muted" style="margin-top:2px">Đường nét đứt nối các cột cùng màu là <b>đường xu hướng</b>: bấm vào để xem tăng / giảm.</div>' : ''}`;
 }
@@ -891,12 +895,27 @@ function chartPanelHTML(chart, sel, tplByKind) {
   const pt = points[sel.i];
   const name = chart.series[pt.series].name;
   const k = pt.kind || '';
+  // Xếp hạng các đối tượng tại cùng mốc thời gian + thay đổi thứ hạng so với mốc trước
+  const rankAt = (xv) => chart.series.map((se, si) => ({ si, name: se.name, v: se.points.find((q) => q[0] === xv)?.[1] }))
+    .filter((r) => r.v !== undefined).sort((a, b2) => b2.v - a.v);
+  const now = rankAt(pt.x);
+  const xsAll = [...new Set(chart.series.flatMap((se) => se.points.map((q) => q[0])))].sort((a, b2) => a - b2);
+  const prevX = xsAll[xsAll.indexOf(pt.x) - 1];
+  const myRank = now.findIndex((r) => r.si === pt.series) + 1;
+  const prevRank = prevX !== undefined ? rankAt(prevX).findIndex((r) => r.si === pt.series) + 1 : 0;
+  const rankChange = prevRank && myRank && prevRank !== myRank
+    ? `<div class="degree-hint">${myRank < prevRank ? '⬆️' : '⬇️'} ${esc(name)}: từ hạng ${prevRank} (${prevX}) ${myRank < prevRank ? 'lên' : 'xuống'} hạng ${myRank} (${pt.x})${myRank === 1 ? ': <b>vươn lên dẫn đầu</b> (overtook)' : ''}</div>` : '';
+  const rankBox = now.length > 1 ? `
+    <div class="data-chips"><span>Xếp hạng năm ${pt.x}:</span>${now.map((r, i) => `<span${r.si === pt.series ? ' class="me"' : ''}>${i + 1}. ${esc(r.name)} <b>${fmtVal(r.v, unit)}</b></span>`).join('')}</div>
+    ${rankChange}
+    <details class="rank-tpl" ${k ? '' : 'open'}><summary>📊 Mẫu câu xếp hạng</summary>${tpl('rank')}</details>` : '';
   return `
     <div class="panel-head"><span class="trend-badge ${k || 'none'}">${k ? KIND_LABELS[k] : 'Điểm số liệu'}</span>
       <strong>${esc(name)}</strong> <span class="muted">${pt.x}: <b>${fmtVal(pt.y, unit)}</b></span></div>
-    ${k ? '' : '<p class="small muted">Điểm này nằm giữa xu hướng. Bấm vào đoạn đường hai bên để xem mẫu câu tăng / giảm / ổn định.</p>'}
+    ${k ? '' : '<p class="small muted">Điểm này nằm giữa xu hướng. Bấm vào đoạn hai bên để xem mẫu câu tăng / giảm / ổn định.</p>'}
     ${pt.x > NOW_YEAR ? futureBox() : ''}
-    ${k ? tpl(k) : ''}`;
+    ${k ? tpl(k) : ''}
+    ${rankBox}`;
 }
 
 function bindChart(box, chart, tplByKind) {
@@ -1343,7 +1362,7 @@ async function viewWrite(ctx) {
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
-              ${(chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
+              ${(chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">${chartIsPie

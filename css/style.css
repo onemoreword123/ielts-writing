@@ -629,3 +629,7 @@ body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
 .dyn-bar.interactive .bar-pt { cursor: pointer; }
 .dyn-bar.interactive .bar-pt:hover { filter: brightness(1.08); }
 .dyn-bar .bar-pt.sel { stroke: #111; stroke-width: 2.5; }
+
+.data-chips span.me { background: #fef3c7; border-color: #fcd34d; }
+.rank-tpl { margin-top: 8px; }
+.rank-tpl summary { cursor: pointer; font-weight: 700; color: #3730a3; }
