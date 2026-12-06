@@ -1741,7 +1741,7 @@ export async function viewTemplates(ctx) {
         </div>
         ${tplClasses.length ? `<div class="field"><label>Mở cho lớp</label><div class="class-checks">${tplClasses.map((c) => `<label class="class-check"><input type="checkbox" class="t-cls" value="${c.id}" ${init.id && tplOpen.some((r) => r.template_id === init.id && r.class_id === c.id) ? 'checked' : ''}> <strong>${esc(c.code)}</strong></label>`).join('')}</div></div>` : ''}
         <div class="field"><label>Mẫu câu (mỗi dòng một câu)</label>
-          <textarea id="t-content" rows="9" placeholder="It is often argued that [viết lại ý của đề].&#10;In recent years, [chủ đề] has become…">${esc(v.content)}</textarea>
+          <textarea id="t-content" rows="9" placeholder="It is often argued that [viết lại ý của đề].&#10;Nowadays, [chủ đề] is…">${esc(v.content)}</textarea>
           <div class="hint">Phần cần tự điền đặt trong ngoặc vuông, vd <code>[lý do]</code>, sẽ được tô màu. Đầu dòng có thể dùng:
             <code>## Tiêu đề</code> · <code>### Cấu trúc 1: …</code> (nhãn) · <code>&gt; ghi chú</code> · <code>VD: câu ví dụ</code> · <code>TỪ: từ 1, từ 2</code> (thẻ từ) · <code>MẸO: lưu ý</code>. Dòng còn lại là cấu trúc (in đậm). Số (X, Y, Z, 50, 40%) tự tô đỏ, năm ([year], 2010) tự tô xanh lá.</div></div>`,
       actions: [{ label: 'Huỷ', value: false, cls: 'ghost' }, { label: 'Lưu', value: true }],
