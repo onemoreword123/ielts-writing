@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111552';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111600';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612111552';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111552';
+} from './core.js?v=202612111600';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111600';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612111552');
+const loadTeacher = () => import('./teacher.js?v=202612111600');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -2019,10 +2019,12 @@ async function viewWrite(ctx) {
     try { await sb.realtime?.setAuth?.(); } catch { /* bỏ qua */ }
     liveCh = sb.channel('live:' + state.user.id, { config: { private: true, broadcast: { self: false } } });
     liveCh
-      .on('broadcast', { event: 'watch' }, () => {
+      .on('broadcast', { event: 'watch' }, ({ payload } = {}) => {
         const first = watchUntil < Date.now();
         watchUntil = Date.now() + 30000;
-        if (first) { renderLive(); sendBs(); }
+        if (first) renderLive();
+        // giáo viên vừa mở (hoặc tải lại) trang theo dõi → gửi lại brainstorm
+        if (first || payload?.hello) sendBs();
         sendSnap();
       })
       .on('broadcast', { event: 'unwatch' }, () => { watchUntil = 0; renderLive(); })

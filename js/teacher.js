@@ -2,16 +2,16 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111552';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612111552';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111600';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612111600';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612111552';
+} from './feedback.js?v=202612111600';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
   richClean, richNoColor, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
-} from './app.js?v=202612111552';
+} from './app.js?v=202612111600';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -2062,12 +2062,12 @@ export async function viewLiveWatch(ctx) {
     })
     .on('broadcast', { event: 'left' }, () => { if (!done) setStatus('<span class="live-dot idle"></span> Học sinh đã rời trang viết bài (bài nháp vẫn được lưu trên máy học sinh)'); })
     .subscribe((status) => {
-      if (status === 'SUBSCRIBED') ch.send({ type: 'broadcast', event: 'watch', payload: {} });
+      if (status === 'SUBSCRIBED') ch.send({ type: 'broadcast', event: 'watch', payload: { hello: true } });
       else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setStatus('⚠️ Không kết nối được kênh trực tiếp (kiểm tra đã chạy SQL "Xem trực tiếp" chưa).');
     });
   // nhắc học sinh "vẫn đang xem" + áp các cập nhật bị giữ lại khi giáo viên dừng gõ
   const iv = setInterval(() => {
-    ch.send({ type: 'broadcast', event: 'watch', payload: {} });
+    ch.send({ type: 'broadcast', event: 'watch', payload: bsCtl ? {} : { hello: true } });
     if (!done && lastSnapAt && Date.now() - lastSnapAt > 60000) setStatus('<span class="live-dot idle"></span> Chưa thấy học sinh gõ thêm trong 1 phút');
   }, 10000);
   const ivFlush = setInterval(() => {
