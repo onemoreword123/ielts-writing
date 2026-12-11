@@ -2,16 +2,16 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111506';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612111506';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111552';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612111552';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612111506';
+} from './feedback.js?v=202612111552';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
   richClean, richNoColor, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
-} from './app.js?v=202612111506';
+} from './app.js?v=202612111552';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -1899,7 +1899,6 @@ export async function viewLiveWatch(ctx) {
         </div>
       </aside>
       <div>
-        <div class="info-box small" style="margin-bottom:10px">✏️ Bạn có thể <strong>sửa trực tiếp</strong> trong khung dưới đây, kể cả in đậm, nghiêng, đổi màu chữ, gạch đầu dòng. Chỗ sửa chữ được gửi sang bài học sinh sau khoảng nửa giây, đúng vị trí, kể cả khi học sinh đang gõ chỗ khác.</div>
         <div id="lv-bs" hidden style="margin-bottom:12px"></div>
         <div id="lv-fields"><div class="empty">Đang chờ dữ liệu từ máy học sinh…<br><span class="small muted">Nếu lâu không thấy, có thể học sinh đã nộp bài hoặc rời trang.</span></div></div>
       </div>
