@@ -669,3 +669,93 @@ body.no-copy img, body.no-copy svg { -webkit-user-drag: none; user-drag: none; }
 .prev-subs { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 10px; padding: 8px 12px; margin: 6px 0 10px; }
 .prev-subs .btn { white-space: normal; max-width: 100%; }
 .trend-chips .arrow { border: 0; background: none; padding: 0 2px; color: #a8a29e; }
+
+/* =====================================================================
+   GIAO DIỆN PASTEL XANH LÁ (đã duyệt từ bản demo)
+   ===================================================================== */
+:root {
+  --bg: #F3FAF5; --paper: #FFFFFF; --ink: #1E4A38; --muted: #557064; --line: #D9EEE0;
+  --accent: #1E4A38; --accent-2: #8FD9AE; --mint: #5DBE8A; --mint-soft: #DDF3E5; --mint-ink: #1A5E3D;
+  --radius: 20px;
+  --shadow: 0 6px 18px rgba(30,74,56,.05);
+  --sans: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+body { color: #1E4A38; }
+h1 { font-weight: 800; letter-spacing: -0.02em; }
+h2, h3 { font-weight: 700; }
+
+/* Thanh trên cùng: nền trắng, menu dạng viên thuốc */
+.topbar { background: #FFFFFF; color: var(--ink); border-bottom: 1px solid var(--line); padding: 12px 28px; gap: 20px; }
+.brand { color: var(--ink); font-weight: 800; font-size: 1.08rem; display: inline-flex; align-items: center; gap: 10px; }
+.brand::before {
+  content: ''; width: 34px; height: 34px; border-radius: 11px; flex: none;
+  background: var(--mint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M12 2l2.6 6.4L21 9l-5 4.4L17.5 20 12 16.6 6.5 20 8 13.4 3 9l6.4-.6z'/%3E%3C/svg%3E") center / 19px no-repeat;
+}
+.topbar nav a { color: #4A6356; font-weight: 600; padding: 9px 16px; border-radius: 999px; font-size: .94rem; }
+.topbar nav a:hover { background: var(--mint-soft); color: var(--ink); }
+.topbar nav a.active { background: var(--ink); color: #FFFFFF; }
+.topbar .btn.ghost { color: var(--ink); border-color: #CFE6D7; }
+.user { color: var(--ink); font-weight: 600; }
+
+/* Thẻ, nút, ô nhập */
+.card { border-radius: var(--radius); border-color: var(--line); box-shadow: var(--shadow); padding: 22px; }
+.btn { border-radius: 12px; font-weight: 700; padding: 10px 18px; }
+.btn.small { border-radius: 10px; padding: 6px 12px; }
+.btn.ghost { border-color: #CFE6D7; color: var(--ink); background: #FFFFFF; }
+.btn.ghost:hover { background: var(--mint-soft); }
+.btn.orange { background: var(--accent-2); border-color: var(--accent-2); color: #123B2B; }
+input[type=text], input[type=email], input[type=password], input[type=number], input[type=search], select, textarea { border-radius: 12px; border-color: #CFE6D7; }
+input:focus, select:focus, textarea:focus { outline: 2px solid rgba(93,190,138,.35); border-color: var(--mint); }
+.tabs button { border-color: #CFE6D7; font-weight: 600; padding: 8px 16px; }
+.tabs button.active { background: var(--ink); border-color: var(--ink); color: #FFFFFF; }
+.filter-select, .filter-search { border-radius: 999px !important; border-color: #CFE6D7 !important; }
+.badge { background: #ECF6EF; color: #3D5548; padding: 3px 10px; }
+.badge.task1 { background: #E5EEFF; color: #234C9E; }
+.badge.task2 { background: #FFF0E0; color: #8A3F12; }
+.badge.graded { background: var(--mint-soft); color: var(--mint-ink); }
+table.list tr.clickable:hover td { background: #F3FAF5; }
+.info-box { background: #ECF8F0; color: #1A5E3D; border-color: #C8E8D4; border-radius: 12px; }
+.error-box, .warn-box { border-radius: 12px; }
+.ai-banner { border-radius: 14px; }
+.essay, .essay.essay-rich, .g-ed, .lv-ed, .g-part, .rich-box { border-color: #D9EEE0; }
+.g-part { border-radius: 18px; }
+.g-part:focus-within { border-color: #93D6AE; box-shadow: 0 6px 18px rgba(80,180,125,.16); }
+.g-ed:focus, .lv-ed:focus { outline: 2px solid rgba(93,190,138,.3); border-color: var(--mint); }
+.rt-bar { border-radius: 14px; }
+.prompt-card { border-radius: 22px; }
+.prompt-card h3 { font-size: 1.08rem; }
+.auth-wrap h1 { color: var(--ink); }
+.ed:focus { box-shadow: 0 0 0 2px rgba(93,190,138,.25); }
+.line-chart.interactive .seg-hit:hover { stroke: rgba(93,190,138,.18); }
+.split-handle:hover span, .splitting .split-handle span { background: var(--mint); }
+
+/* Khung chào trang chủ học sinh (+ tuyết rơi tháng 12) */
+.hero {
+  position: relative; overflow: hidden; border-radius: 26px; background: #FFFFFF;
+  border: 1px solid var(--line); box-shadow: var(--shadow); margin-bottom: 24px;
+}
+.hero.snow { background: #E1F3E8; border-color: #C8E8D4; }
+.hero-in { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; padding: 26px 30px; }
+.hero h1 { margin: 0 0 6px; font-size: 1.85rem; }
+.hero p { margin: 0; color: #41594D; }
+.hero-tag { display: inline-block; font-size: .78rem; font-weight: 700; padding: 4px 12px; border-radius: 999px; background: #FFFFFF; color: var(--mint-ink); margin-bottom: 8px; }
+.hero-stats { display: flex; gap: 12px; flex-wrap: wrap; }
+.hero-stat { padding: 12px 18px; border-radius: 18px; background: #FFFFFF; min-width: 118px; text-decoration: none; color: var(--ink); }
+.hero-stat.mint { background: #CFEFDB; color: var(--mint-ink); }
+.hero-stat small { display: block; font-size: .8rem; font-weight: 600; }
+.hero-stat b { display: block; font-size: 1.6rem; font-weight: 800; line-height: 1.2; }
+.snowfield { position: absolute; inset: 0; pointer-events: none; }
+.flake { position: absolute; top: -24px; color: #FFFFFF; animation: snowfall linear infinite; }
+.flake svg { width: 100%; height: 100%; display: block; }
+@keyframes snowfall { 0% { transform: translate(0, -24px) rotate(0deg); } 50% { transform: translate(14px, 90px) rotate(120deg); } 100% { transform: translate(-8px, 230px) rotate(240deg); } }
+@media (prefers-reduced-motion: reduce) { .flake { animation: none; top: auto; } }
+/* thanh menu giáo viên nhiều mục: gọn hơn để vừa 1 dòng */
+.topbar nav a { padding: 8px 13px; font-size: .9rem; white-space: nowrap; }
+.topbar { flex-wrap: nowrap; }
+.topbar nav { flex-wrap: wrap; row-gap: 4px; }
+.paste-pill { color: var(--ink) !important; background: #FFFFFF !important; border: 1px solid #CFE6D7 !important; border-radius: 999px !important; font-weight: 700; white-space: nowrap; }
+.paste-pill.on { background: #DDF3E5 !important; border-color: #93D6AE !important; color: #1A5E3D !important; }
+@media (max-width: 1240px) { .topbar nav a { padding: 7px 10px; font-size: .86rem; } .brand { font-size: 1rem; } }
+@media (max-width: 900px) { .topbar { flex-wrap: wrap; } }
+.topbar { gap: 14px; padding: 12px 22px; }
+@media (max-width: 1440px) { #user-name { display: none; } .topbar nav { gap: 2px; } }

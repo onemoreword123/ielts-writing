@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111058';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111113';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612111058';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111058';
+} from './core.js?v=202612111113';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111113';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612111058');
+const loadTeacher = () => import('./teacher.js?v=202612111113');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -508,6 +508,33 @@ function promptIconHTML(p, size = 'md') {
   return `<span class="pt-icon ${size}" style="--c:${color}" title="${esc(label)}" aria-label="${esc(label)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svg}</svg></span>`;
 }
 
+// Khung chào trang chủ học sinh; tháng 12 có tuyết rơi
+function studentHeroHTML(subs, pending) {
+  const december = new Date().getMonth() === 11;
+  const first = (state.profile.full_name || '').trim().split(/\s+/).pop() || 'bạn';
+  const lastGraded = subs.find((x) => x.status === 'graded' && x.band_overall != null);
+  const flakes = december ? Array.from({ length: 18 }, (_, i) => {
+    const size = [10, 14, 8, 18, 12][i % 5];
+    return `<span class="flake" style="left:${(i * 53) % 97}%;width:${size}px;height:${size}px;opacity:${[0.95, 0.8, 0.7, 1][i % 4]};${i % 3 === 0 ? 'color:#B6E3C8;' : ''}animation-duration:${7 + (i * 7) % 6}s;animation-delay:-${((i * 1.3) % 9).toFixed(1)}s"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/><path d="M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/></svg></span>`;
+  }).join('') : '';
+  return `
+    <section class="hero ${december ? 'snow' : ''}">
+      ${december ? `<div class="snowfield" aria-hidden="true">${flakes}</div>` : ''}
+      <div class="hero-in">
+        <div>
+          ${december ? '<span class="hero-tag">Tháng 12 · mùa ôn thi cuối năm</span>' : ''}
+          <h1>Chào ${esc(first)}, hôm nay viết gì nhỉ?</h1>
+          <p>Đã nộp <a href="#/submissions">${subs.length} bài</a>${pending ? ` · ${pending} bài đang chờ cô chấm` : ''}</p>
+        </div>
+        <div class="hero-stats">
+          ${lastGraded ? `<a class="hero-stat mint" href="#/result/${lastGraded.id}"><small>Band gần nhất</small><b>${fmtBand(lastGraded.band_overall)}</b></a>` : ''}
+          <a class="hero-stat" href="#/submissions"><small>Bài đã nộp</small><b>${subs.length}</b></a>
+          <a class="hero-stat" href="#/stats"><small>Lỗi của tôi</small><b style="font-size:1rem;margin-top:6px">Xem thống kê →</b></a>
+        </div>
+      </div>
+    </section>`;
+}
+
 async function viewStudentHome(ctx) {
   const [{ data: prompts, error: e1 }, { data: subs, error: e2 }, samples] = await Promise.all([
     sb.from('prompts').select('id, task_type, category, title, prompt, time_limit_min, min_words, created_at')
@@ -521,11 +548,7 @@ async function viewStudentHome(ctx) {
   const pending = subs.filter((s) => s.status === 'submitted').length;
 
   $app.innerHTML = `
-    <div class="page-head">
-      <div><h1>Xin chào, ${esc(state.profile.full_name)} 👋</h1>
-      <p class="muted">Chọn một đề để luyện viết. Đã nộp <a href="#/submissions">${subs.length} bài</a>${pending ? ` · ${pending} bài đang chờ chấm` : ''}.</p></div>
-      <a class="btn ghost" href="#/submissions">📄 Bài đã nộp →</a>
-    </div>
+    ${studentHeroHTML(subs, pending)}
     <div class="row filter-bar">
       <div class="tabs" id="ftabs" style="margin:0">
         <button class="active" data-f="all">Tất cả</button>
