@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612061709';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111042';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612061709';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612061709';
+} from './core.js?v=202612111042';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111042';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -314,7 +314,7 @@ function renderNav() {
     state.profile.full_name + (state.profile.role === 'teacher' ? ' (Giáo viên)' : '');
   const links = state.profile.role === 'teacher'
     ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/live', '🔴 Đang viết'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
-    : [['#/home', 'Đề bài & bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
+    : [['#/home', 'Đề bài'], ['#/submissions', 'Bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
   refreshPastePill();
@@ -410,11 +410,12 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612061709');
+const loadTeacher = () => import('./teacher.js?v=202612111042');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
   [/^#\/home$/, 'student', viewStudentHome],
+  [/^#\/submissions$/, 'student', viewMySubmissions],
   [/^#\/write\/(\d+)$/, 'student', viewWrite],
   [/^#\/result\/(\d+)$/, 'any', viewResult],
   [/^#\/stats$/, 'student', viewMyStats],
@@ -470,6 +471,43 @@ function homeRedirect() {
 // =====================================================================
 //  HỌC SINH: TRANG CHÍNH
 // =====================================================================
+// =====================================================================
+//  BIỂU TƯỢNG DẠNG ĐỀ (line, bar, pie, table, process, map, task 2…)
+// =====================================================================
+const PT_ICONS = {
+  line: ['Biểu đồ đường', '#2563eb', '<path d="M4 20V4M4 20h16"/><path d="M6 16l4-5 3 3 6-7"/>'],
+  bar: ['Biểu đồ cột', '#ea580c', '<path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="9" rx=".5"/><rect x="10.5" y="6" width="3" height="14" rx=".5"/><rect x="15.5" y="13" width="3" height="7" rx=".5"/>'],
+  dynbar: ['Biểu đồ cột theo năm', '#c2410c', '<path d="M4 20h16"/><rect x="5.5" y="14" width="3" height="6" rx=".5"/><rect x="10.5" y="10" width="3" height="10" rx=".5"/><rect x="15.5" y="6" width="3" height="14" rx=".5"/><path d="M5 9l5-4 4 2 5-4" stroke-dasharray="2 2"/>'],
+  pie: ['Biểu đồ tròn', '#9333ea', '<circle cx="12" cy="12" r="8"/><path d="M12 4v8l6.2 5"/>'],
+  table: ['Bảng số liệu', '#0d9488', '<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 10h16M4 14.5h16M10 5v14"/>'],
+  process: ['Quy trình', '#16a34a', '<circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="12" cy="17.5" r="2.2"/><path d="M8.4 7h7.2M16.9 9l-3.6 6.4M10.7 15.4L7.1 9"/>'],
+  map: ['Bản đồ', '#65a30d', '<path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z"/><path d="M9 4v14M15 6v14"/>'],
+  mixed: ['Kết hợp nhiều biểu đồ', '#db2777', '<path d="M4 20h7"/><rect x="5" y="13" width="2.2" height="7"/><rect x="8.4" y="10" width="2.2" height="10"/><circle cx="17" cy="8" r="4"/><path d="M17 4v4l3 2.5"/>'],
+  essay: ['Task 2 · bài luận', '#1e3a5f', '<rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M8 8h8M8 11.5h8M8 15h5"/>'],
+};
+function promptKind(p) {
+  if (!p) return 'essay';
+  if (p.task_type === 'task2') return 'essay';
+  const c = (p.category || '').toLowerCase();
+  if (c.includes('(dynamic)') && c.includes('bar')) return 'dynbar';
+  if (c.includes('line')) return 'line';
+  if (c.includes('bar')) return 'bar';
+  if (c.includes('pie')) return 'pie';
+  if (c.includes('table')) return 'table';
+  if (c.includes('process') || c.includes('quy trình')) return 'process';
+  if (c.includes('map') || c.includes('bản đồ')) return 'map';
+  if (c.includes('mixed')) return 'mixed';
+  const ch = p.chart;
+  if (ch?.type === 'pie') return 'pie';
+  if (ch?.type === 'table') return ch.display === 'bar' ? 'bar' : 'table';
+  if (ch?.type === 'line') return ch.display === 'bar' ? 'dynbar' : 'line';
+  return 'line';
+}
+function promptIconHTML(p, size = 'md') {
+  const [label, color, svg] = PT_ICONS[promptKind(p)];
+  return `<span class="pt-icon ${size}" style="--c:${color}" title="${esc(label)}" aria-label="${esc(label)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${svg}</svg></span>`;
+}
+
 async function viewStudentHome(ctx) {
   const [{ data: prompts, error: e1 }, { data: subs, error: e2 }, samples] = await Promise.all([
     sb.from('prompts').select('id, task_type, category, title, prompt, time_limit_min, min_words, created_at')
@@ -480,14 +518,13 @@ async function viewStudentHome(ctx) {
   ]);
   if (!ctx.alive()) return;
   if (e1 || e2) throw (e1 || e2);
-  const titleOf = Object.fromEntries(prompts.map((p) => [p.id, p]));
   const pending = subs.filter((s) => s.status === 'submitted').length;
 
   $app.innerHTML = `
     <div class="page-head">
       <div><h1>Xin chào, ${esc(state.profile.full_name)} 👋</h1>
-      <p class="muted">Chọn một đề để luyện viết. Đã nộp ${subs.length} bài${pending ? ` · ${pending} bài đang chờ chấm` : ''}.</p></div>
-      <a class="btn ghost" href="#/stats">Xem lỗi hay mắc →</a>
+      <p class="muted">Chọn một đề để luyện viết. Đã nộp <a href="#/submissions">${subs.length} bài</a>${pending ? ` · ${pending} bài đang chờ chấm` : ''}.</p></div>
+      <a class="btn ghost" href="#/submissions">📄 Bài đã nộp →</a>
     </div>
     <div class="row filter-bar">
       <div class="tabs" id="ftabs" style="margin:0">
@@ -500,18 +537,7 @@ async function viewStudentHome(ctx) {
       <input type="search" id="fsearch" class="filter-search" placeholder="🔎 Tìm đề…">
     </div>
     <div class="grid cols-3" id="plist"></div>
-    <h2 style="margin-top:32px">Bài đã nộp</h2>
-    <div class="card">${subs.length ? `
-      <table class="list"><thead><tr><th>Ngày nộp</th><th>Đề</th><th>Số từ</th><th>Trạng thái</th><th>Band</th></tr></thead>
-      <tbody>${subs.map((s) => `
-        <tr class="clickable" data-href="#/result/${s.id}">
-          <td>${fmtDate(s.submitted_at)}</td>
-          <td>${esc(titleOf[s.prompt_id]?.title || 'Đề đã ẩn')}${s.revision_of ? ' <span class="badge">Bài viết lại</span>' : ''}</td>
-          <td>${s.word_count}</td>
-          <td>${s.status === 'graded' ? '<span class="badge graded">Đã chấm</span>' : '<span class="badge submitted">Chờ chấm</span>'}</td>
-          <td><strong>${fmtBand(s.band_overall)}</strong></td>
-        </tr>`).join('')}</tbody></table>` : '<div class="empty">Bạn chưa nộp bài nào.</div>'}
-    </div>`;
+`;
 
   let curF = 'all';
   const renderList = (f = curF) => {
@@ -529,15 +555,17 @@ async function viewStudentHome(ctx) {
       const best = Math.max(...mine.map((s) => Number(s.band_overall) || 0), 0);
       return `
         <div class="card prompt-card">
-          <div class="row" style="gap:6px">
+          <div class="row" style="gap:8px;align-items:center">
+            ${promptIconHTML(p)}
             <span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>
             ${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}
+            ${mine.length ? `<span class="badge graded" title="Bạn đã nộp đề này">✓ Đã viết</span>` : ''}
           </div>
           <h3>${esc(p.title)}</h3>
           <div class="excerpt">${esc(p.prompt)}</div>
           <div class="small muted">⏱ ${p.time_limit_min} phút · tối thiểu ${p.min_words} từ
             ${mine.length ? ` · đã viết ${mine.length} lần${best ? `, cao nhất ${fmtBand(best)}` : ''}` : ''}</div>
-          <div class="row"><a class="btn" href="#/write/${p.id}">Viết bài</a>${(() => { const sm = samples.filter((x) => x.prompt_id === p.id); return sm.length ? `<a class="btn ghost" href="#/sample/${sm[0].id}">📘 Bài mẫu${sm.length > 1 ? ' (' + sm.length + ')' : ''}</a>` : ''; })()}</div>
+          <div class="row"><a class="btn" href="#/write/${p.id}">${mine.length ? 'Viết lại' : 'Viết bài'}</a>${mine.length ? `<a class="btn ghost" href="#/result/${mine[0].id}">📄 Bài đã nộp${mine.length > 1 ? ' (' + mine.length + ')' : ''}</a>` : ''}${(() => { const sm = samples.filter((x) => x.prompt_id === p.id); return sm.length ? `<a class="btn ghost" href="#/sample/${sm[0].id}">📘 Bài mẫu${sm.length > 1 ? ' (' + sm.length + ')' : ''}</a>` : ''; })()}</div>
         </div>`;
     }).join('') : `<div class="empty">${prompts.length ? 'Không có đề nào khớp với bộ lọc.' : 'Giáo viên chưa mở đề nào cho lớp của bạn.'}</div>`;
   };
@@ -549,7 +577,59 @@ async function viewStudentHome(ctx) {
     document.querySelectorAll('#ftabs button').forEach((x) => x.classList.toggle('active', x === b));
     renderList(b.dataset.f);
   }));
-  $app.querySelectorAll('tr[data-href]').forEach((tr) => tr.addEventListener('click', () => { location.hash = tr.dataset.href; }));
+}
+
+// ---------- Học sinh: trang "Bài đã nộp" ----------
+async function viewMySubmissions(ctx) {
+  const [{ data: subs, error }, prompts] = await Promise.all([
+    sb.from('submissions').select('id, prompt_id, status, band_overall, submitted_at, revision_of, word_count')
+      .eq('student_id', state.user.id).order('submitted_at', { ascending: false }),
+    fetchAll(() => sb.from('prompts').select('id, task_type, category, title, chart')),
+  ]);
+  if (!ctx.alive()) return;
+  if (error) throw error;
+  const pOf = Object.fromEntries(prompts.map((p) => [p.id, p]));
+  const pending = subs.filter((s) => s.status === 'submitted').length;
+  const graded = subs.filter((s) => s.status === 'graded');
+  const avg = graded.length ? graded.reduce((a, s) => a + (Number(s.band_overall) || 0), 0) / graded.length : 0;
+  $app.innerHTML = `
+    <div class="page-head"><div><h1>📄 Bài đã nộp</h1>
+      <p class="muted">${subs.length} bài · ${graded.length} đã chấm${pending ? ` · ${pending} đang chờ chấm` : ''}${graded.length ? ` · band trung bình ${fmtBand(Math.round(avg * 2) / 2)}` : ''}</p></div>
+      <a class="btn ghost" href="#/home">← Đề bài</a></div>
+    <div class="row filter-bar">
+      <div class="tabs" id="stabs" style="margin:0">
+        <button class="active" data-f="all">Tất cả</button><button data-f="task1">Task 1</button><button data-f="task2">Task 2</button>
+      </div>
+      <select id="sstatus" class="filter-select"><option value="">Mọi trạng thái</option><option value="graded">Đã chấm</option><option value="submitted">Chờ chấm</option></select>
+      <input type="search" id="ssearch" class="filter-search" placeholder="🔎 Tìm theo tên đề…">
+    </div>
+    <div class="card" id="slist"></div>`;
+  let f = 'all';
+  const render = () => {
+    const q = document.getElementById('ssearch').value.trim().toLowerCase();
+    const st = document.getElementById('sstatus').value;
+    const list = subs.filter((s) => { const p = pOf[s.prompt_id] || {}; return (f === 'all' || p.task_type === f) && (!st || s.status === st) && (!q || (p.title || '').toLowerCase().includes(q)); });
+    document.getElementById('slist').innerHTML = list.length ? `
+      <table class="list"><thead><tr><th>Ngày nộp</th><th>Đề</th><th>Số từ</th><th>Trạng thái</th><th>Band</th><th></th></tr></thead>
+      <tbody>${list.map((s) => { const p = pOf[s.prompt_id]; return `
+        <tr class="clickable" data-href="#/result/${s.id}">
+          <td style="white-space:nowrap">${fmtDate(s.submitted_at)}</td>
+          <td><div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap">${promptIconHTML(p, 'sm')}<span>${esc(p?.title || 'Đề đã ẩn')}${s.revision_of ? ' <span class="badge">Bài viết lại</span>' : ''}</span></div></td>
+          <td>${s.word_count}</td>
+          <td>${s.status === 'graded' ? '<span class="badge graded">Đã chấm</span>' : '<span class="badge submitted">Chờ chấm</span>'}</td>
+          <td><strong>${fmtBand(s.band_overall)}</strong></td>
+          <td style="white-space:nowrap">${p ? `<a class="btn ghost small" href="#/write/${p.id}" data-stop>Viết lại</a>` : ''}</td>
+        </tr>`; }).join('')}</tbody></table>`
+      : `<div class="empty">${subs.length ? 'Không có bài nào khớp bộ lọc.' : 'Bạn chưa nộp bài nào. <a href="#/home">Chọn một đề để viết →</a>'}</div>`;
+    $app.querySelectorAll('tr[data-href]').forEach((tr) => tr.addEventListener('click', (e) => { if (!e.target.closest('[data-stop]')) location.hash = tr.dataset.href; }));
+  };
+  render();
+  document.getElementById('sstatus').addEventListener('change', render);
+  document.getElementById('ssearch').addEventListener('input', render);
+  document.querySelectorAll('#stabs button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#stabs button').forEach((x) => x.classList.toggle('active', x === b));
+    f = b.dataset.f; render();
+  }));
 }
 
 // =====================================================================
@@ -1428,12 +1508,16 @@ async function viewWrite(ctx) {
     if (orig && orig.prompt_id === promptId) initialText = orig.content; else rev = null;
   }
 
-  const [pasteRes, tplRes, clsRes] = await Promise.all([
+  const [pasteRes, tplRes, clsRes, prevRes] = await Promise.all([
     fetchPasteSetting(),
     sb.from('sentence_templates').select('*').eq('task_type', p.task_type).order('sort_order'),
     state.profile?.class_id ? sb.from('classes').select('*').eq('id', state.profile.class_id).maybeSingle() : Promise.resolve({ data: null }),
+    state.profile?.role === 'student'
+      ? sb.from('submissions').select('id, status, band_overall, submitted_at, word_count').eq('student_id', state.user.id).eq('prompt_id', promptId).order('submitted_at', { ascending: false })
+      : Promise.resolve({ data: [] }),
   ]);
   if (!ctx.alive()) return;
+  const prevSubs = prevRes?.data || [];
   const qg = ctx.query.get('guided');
   const guided = qg === '1' ? true : qg === '0' ? false : !!clsRes?.data?.guided_mode;
   let pasteUntil = pasteRes.until;
@@ -1474,10 +1558,14 @@ async function viewWrite(ctx) {
         <div class="row" style="gap:6px;margin-bottom:8px">
           <span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>
           ${p.category ? `<span class="badge">${esc(p.category)}</span>` : ''}
-          ${rev ? '<span class="badge">Viết lại</span>' : ''}
+          ${rev || prevSubs.length ? '<span class="badge">Viết lại</span>' : ''}
           <span class="small muted">⏱ ${p.time_limit_min} phút · tối thiểu ${p.min_words} từ</span>
         </div>
-        <h2>${esc(p.title)}</h2>
+        <h2 class="row" style="gap:10px;align-items:center;flex-wrap:nowrap">${promptIconHTML(p)}<span>${esc(p.title)}</span></h2>
+        ${prevSubs.length ? `<div class="prev-subs">
+          <div class="small"><strong>📄 Bạn đã viết đề này ${prevSubs.length} lần.</strong> Bấm để xem lại bài và nhận xét (không rời trang viết):</div>
+          <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${prevSubs.map((x, i) => `<button type="button" class="btn ghost small" data-prev="${x.id}" title="${esc(fmtDate(x.submitted_at))}">Lần ${prevSubs.length - i} · ${new Date(x.submitted_at).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })} · ${x.status === 'graded' ? `<b>${fmtBand(x.band_overall)}</b>` : 'chờ chấm'}</button>`).join('')}</div>
+        </div>` : ''}
         <div class="prompt-text">${esc(p.prompt)}</div>
         ${hasChart(p) ? `
           ${p.image_url ? `<div class="pv-wrap">${viewSwitchHTML()}
@@ -1603,6 +1691,27 @@ async function viewWrite(ctx) {
   });
 
   // ----- Gợi ý
+  // Xem lại bài đã nộp của chính đề này, trong cửa sổ nổi (không rời trang, không tính "rời trang")
+  $app.querySelectorAll('[data-prev]').forEach((b) => b.addEventListener('click', async () => {
+    const id = Number(b.dataset.prev);
+    const [{ data: sub }, { data: fbr }] = await Promise.all([
+      sb.from('submissions').select('*').eq('id', id).maybeSingle(),
+      sb.from('submission_feedback').select('rows').eq('submission_id', id).maybeSingle(),
+    ]);
+    if (!sub) { toast('Không mở được bài này.', 'error'); return; }
+    const graded = sub.status === 'graded';
+    const bands = graded ? ['ta', 'cc', 'lr', 'gra'].map((k) => `<span class="badge">${k.toUpperCase()} ${fmtBand(sub['band_' + k])}</span>`).join(' ') + ` <span class="badge graded">Overall ${fmtBand(sub.band_overall)}</span>` : '<span class="badge submitted">Chờ chấm</span>';
+    const fb = graded && fbr?.rows?.length;
+    await modal({
+      title: `Bài đã nộp · ${fmtDate(sub.submitted_at)}`, wide: true,
+      body: `<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">${bands} <span class="small muted">${sub.word_count} từ</span></div>
+        ${graded && sub.teacher_comment ? `<div class="card" style="margin:0 0 10px"><h3 style="margin-top:0">💬 Nhận xét của giáo viên</h3>${richTextHTML(sub.teacher_comment)}</div>` : ''}
+        ${fb ? `<h3>✍️ Bài chữa</h3><div class="prev-fb">${feedbackLegendHTML()}${feedbackHTML(fbr.rows)}</div>` : `<h3>Bài của bạn</h3><div class="essay-view own-writing ${sub.content_html ? 'rich' : ''}">${sub.content_html ? richClean(sub.content_html) : esc(sub.content)}</div>`}
+        ${graded && sub.corrected_html ? `<h3>✅ Bài đã sửa hoàn chỉnh</h3><div class="corrected-full">${richTextHTML(sub.corrected_html)}</div>` : ''}`,
+      actions: [{ label: 'Đóng', value: null }],
+      onMount: (root) => { if (fb) wireFeedback(root.querySelector('.prev-fb')); },
+    });
+  }));
   const showHint = (lv, byTeacher = false) => {
     const h = hintDefs.find((x) => x[0] === lv);
     const area = document.getElementById('hint-area');
