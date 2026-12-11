@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111046';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111058';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612111046';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111046';
+} from './core.js?v=202612111058';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111058';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612111046');
+const loadTeacher = () => import('./teacher.js?v=202612111058');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -918,9 +918,14 @@ function piePanelHTML(chart, si, ci, tplByKind, kind) {
     const tk = ad < 1 ? 'stable' : d > 0 ? 'rise' : 'fall';
     const deg = tk === 'stable' ? '' : ad >= 10 ? 'sharp' : ad >= 6 ? 'significant' : ad >= 3 ? 'moderate' : 'slight';
     const r = vals[0] ? vals[vals.length - 1] / vals[0] : 0;
-    trend = { tk, deg, d, vals, r };
+    // 3 năm trở lên: có đổi chiều không (tăng rồi giảm / giảm rồi tăng)
+    const steps = vals.slice(1).map((v, i) => Math.sign(+(v - vals[i]).toFixed(2))).filter((x) => x !== 0);
+    const turn = steps.length > 1 && steps.some((x) => x !== steps[0])
+      ? (steps[0] > 0 ? `Tăng rồi giảm: cao nhất năm ${chart.series[vals.indexOf(Math.max(...vals))].name} (${fmtVal(Math.max(...vals), chart.unit || '')})`
+        : `Giảm rồi tăng: thấp nhất năm ${chart.series[vals.indexOf(Math.min(...vals))].name} (${fmtVal(Math.min(...vals), chart.unit || '')})`) : '';
+    trend = { tk, deg, d, vals, r, turn };
   }
-  const kinds = [...(trend ? [trend.tk] : []), 'single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
+  const kinds = [...(trend ? [trend.tk] : []), ...(trend?.turn ? ['phases', trend.turn.startsWith('Tăng') ? 'peak' : 'trough'] : []), 'single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
   const def = kind || (trend ? trend.tk : a.isTop || a.isBottom ? 'rank' : (a.near.length || a.nearAcross.length) ? 'similar' : 'single');
   const cur = kinds.includes(def) ? def : kinds[0];
   const trendBox = trend ? (() => {
@@ -931,7 +936,8 @@ function piePanelHTML(chart, si, ci, tplByKind, kind) {
     return `<div class="data-chips trend-chips"><span class="trend-badge ${trend.tk}">${arrow} ${dw ? dw.vi : KIND_LABELS[trend.tk]}</span>
       ${chart.series.map((se, i) => `<span>${esc(se.name)}: <b>${fmtVal(trend.vals[i], unit)}</b></span>`).join('<span class="arrow">→</span>')}
       <span>Thay đổi: <b>${pts}</b>${times}</span></div>
-      ${dw ? `<div class="degree-hint">Từ gợi ý cho mức độ này: <b>${esc(dw.words)}</b></div>` : ''}`;
+      ${trend.turn ? `<div class="degree-hint">↕ ${esc(trend.turn)} → dùng thêm mẫu câu <b>Hai giai đoạn & bước ngoặt</b> / <b>Đạt đỉnh</b>.</div>` : ''}
+      ${dw ? `<div class="degree-hint">Từ gợi ý cho mức độ này (cả giai đoạn): <b>${esc(dw.words)}</b></div>` : ''}`;
   })() : '';
   const ratioTxt = (r) => (r >= 1.8 ? ` (≈ ${(+r.toFixed(1))} lần)` : r && r <= 0.56 ? ` (≈ 1/${(+(1 / r).toFixed(1))})` : '');
   return `
@@ -1599,7 +1605,7 @@ async function viewWrite(ctx) {
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
-              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'stable', 'rank', 'compare', 'similar'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
+              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'stable', ...(p.chart.series.length > 2 ? ['phases', 'peak', 'trough'] : []), 'rank', 'compare', 'similar'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">${chartIsPie
