@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111116';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111506';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612111116';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111116';
+} from './core.js?v=202612111506';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111506';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612111116');
+const loadTeacher = () => import('./teacher.js?v=202612111506');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -674,6 +674,7 @@ const KIND_LABELS = {
   peak: 'Đạt đỉnh', trough: 'Chạm đáy', fluctuate: 'Dao động', end: 'Điểm kết thúc', future: 'Số liệu dự đoán',
   degree: 'Mức độ thay đổi', time: 'Mốc thời gian', connector: 'Từ nối', phases: 'Hai giai đoạn & bước ngoặt',
   single: 'Mô tả 1 số liệu', compare: 'So sánh 2 số liệu', rank: 'Xếp hạng', similar: 'Tương đồng / bằng nhau',
+  multiply: 'Gấp nhiều lần', overtake: 'Vượt qua',
 };
 const STATIC_CATS = ['Pie chart', 'Bar chart', 'Table', 'Mixed charts', 'Static'];
 const isPie = (c) => !!(c && c.type === 'pie');
@@ -948,7 +949,7 @@ function piePanelHTML(chart, si, ci, tplByKind, kind) {
         : `Giảm rồi tăng: thấp nhất năm ${chart.series[vals.indexOf(Math.min(...vals))].name} (${fmtVal(Math.min(...vals), chart.unit || '')})`) : '';
     trend = { tk, deg, d, vals, r, turn };
   }
-  const kinds = [...(trend ? [trend.tk] : []), ...(trend?.turn ? ['phases', trend.turn.startsWith('Tăng') ? 'peak' : 'trough'] : []), 'single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
+  const kinds = [...(trend ? [trend.tk] : []), ...(trend && (trend.r >= 1.8 || (trend.r && trend.r <= 0.56)) ? ['multiply'] : []), ...(trend?.turn ? ['phases', trend.turn.startsWith('Tăng') ? 'peak' : 'trough'] : []), 'single', 'rank', 'compare', ...(trend ? ['overtake'] : []), 'similar'].filter((k) => tplByKind[k]);
   const def = kind || (trend ? trend.tk : a.isTop || a.isBottom ? 'rank' : (a.near.length || a.nearAcross.length) ? 'similar' : 'single');
   const cur = kinds.includes(def) ? def : kinds[0];
   const trendBox = trend ? (() => {
@@ -1628,7 +1629,7 @@ async function viewWrite(ctx) {
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
-              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'stable', ...(p.chart.series.length > 2 ? ['phases', 'peak', 'trough'] : []), 'rank', 'compare', 'similar'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
+              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'multiply', 'stable', ...(p.chart.series.length > 2 ? ['phases', 'peak', 'trough'] : []), 'rank', 'compare', 'overtake', 'similar'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">${chartIsPie
