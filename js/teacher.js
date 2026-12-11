@@ -2,16 +2,16 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111042';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612111042';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111046';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612111046';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612111042';
+} from './feedback.js?v=202612111046';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
   richClean, richNoColor, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
-} from './app.js?v=202612111042';
+} from './app.js?v=202612111046';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -1665,7 +1665,7 @@ export async function viewClassStats(ctx) {
 //  MẪU CÂU (học sinh xem; giáo viên soạn)
 // =====================================================================
 const PROMPT_CATS = {
-  task1: ['Dynamic', 'Static', 'Line graph', 'Bar chart', 'Bar chart (Dynamic)', 'Pie chart', 'Table', 'Mixed charts', 'Map', 'Process'],
+  task1: ['Dynamic', 'Static', 'Line graph', 'Bar chart', 'Bar chart (Dynamic)', 'Pie chart', 'Pie chart (Dynamic)', 'Table', 'Mixed charts', 'Map', 'Process'],
   task2: ['Opinion', 'Discussion', 'Advantages & Disadvantages', 'Problem & Solution', 'Two-part question'],
 };
 

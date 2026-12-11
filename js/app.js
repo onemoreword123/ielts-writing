@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111042';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111046';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612111042';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111042';
+} from './core.js?v=202612111046';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111046';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -410,7 +410,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612111042');
+const loadTeacher = () => import('./teacher.js?v=202612111046');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -909,13 +909,35 @@ function piePanelHTML(chart, si, ci, tplByKind, kind) {
   const unit = chart.unit || '';
   const pieName = chart.series[si].name;
   const cat = chart.categories[ci].name;
-  const kinds = ['single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
-  const def = kind || (a.isTop || a.isBottom ? 'rank' : (a.near.length || a.nearAcross.length) ? 'similar' : 'single');
+  // Biểu đồ tròn theo thời gian (vd 2000 → 2016): thay đổi của cùng nhóm giữa các năm
+  let trend = null;
+  if (chart.dynamic && chart.series.length > 1) {
+    const vals = chart.series.map((se) => Number(se.values[ci]) || 0);
+    const d = +(vals[vals.length - 1] - vals[0]).toFixed(2);
+    const ad = Math.abs(d);
+    const tk = ad < 1 ? 'stable' : d > 0 ? 'rise' : 'fall';
+    const deg = tk === 'stable' ? '' : ad >= 10 ? 'sharp' : ad >= 6 ? 'significant' : ad >= 3 ? 'moderate' : 'slight';
+    const r = vals[0] ? vals[vals.length - 1] / vals[0] : 0;
+    trend = { tk, deg, d, vals, r };
+  }
+  const kinds = [...(trend ? [trend.tk] : []), 'single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
+  const def = kind || (trend ? trend.tk : a.isTop || a.isBottom ? 'rank' : (a.near.length || a.nearAcross.length) ? 'similar' : 'single');
   const cur = kinds.includes(def) ? def : kinds[0];
+  const trendBox = trend ? (() => {
+    const arrow = { rise: '↑', fall: '↓', stable: '→' }[trend.tk];
+    const dw = DEGREE_WORDS[trend.tk]?.[trend.deg];
+    const pts = `${trend.d > 0 ? '+' : ''}${trend.d}${unit === '%' ? ' điểm %' : unit ? ' ' + esc(unit) : ''}`;
+    const times = trend.r >= 1.8 ? ` · gấp ${+trend.r.toFixed(1)} lần` : trend.r && trend.r <= 0.56 ? ` · còn khoảng 1/${+(1 / trend.r).toFixed(1)}` : '';
+    return `<div class="data-chips trend-chips"><span class="trend-badge ${trend.tk}">${arrow} ${dw ? dw.vi : KIND_LABELS[trend.tk]}</span>
+      ${chart.series.map((se, i) => `<span>${esc(se.name)}: <b>${fmtVal(trend.vals[i], unit)}</b></span>`).join('<span class="arrow">→</span>')}
+      <span>Thay đổi: <b>${pts}</b>${times}</span></div>
+      ${dw ? `<div class="degree-hint">Từ gợi ý cho mức độ này: <b>${esc(dw.words)}</b></div>` : ''}`;
+  })() : '';
   const ratioTxt = (r) => (r >= 1.8 ? ` (≈ ${(+r.toFixed(1))} lần)` : r && r <= 0.56 ? ` (≈ 1/${(+(1 / r).toFixed(1))})` : '');
   return `
     <div class="panel-head"><span class="trend-badge ${a.isTop ? 'peak' : a.isBottom ? 'trough' : 'none'}">${a.isTop ? '🥇 Cao nhất' : a.isBottom ? 'Thấp nhất' : `Xếp ${ordinalVi(a.rank)}`}</span>
       <strong>${esc(pieName)}</strong> <span class="muted">${esc(cat)}: <b>${fmtVal(a.value, unit)}</b></span></div>
+    ${trendBox}
     <div class="data-chips">
       <span>Xếp hạng trong ${esc(pieName)}: <b>${a.rank}/${a.total}</b></span>
       ${a.others.map((o, i) => `<span>${esc(o.name)} (${esc(cat)}): <b>${fmtVal(o.value, unit)}</b>${ratioTxt(a.ratios[i].r)}</span>`).join('')}
@@ -1523,7 +1545,9 @@ async function viewWrite(ctx) {
   let pasteUntil = pasteRes.until;
   const pasteAllowed = () => pasteUntil > Date.now();
   const chartIsPie = hasChart(p) && isStaticChart(p.chart);
-  const isDynamic = (hasChart(p) && !chartIsPie) || (!chartIsPie && DYNAMIC_CATS.includes(p.category));
+  const pieDyn = hasChart(p) && isPie(p.chart) && (p.chart.dynamic || /dynamic/i.test(p.category || ''));
+  if (pieDyn) p.chart.dynamic = true;
+  const isDynamic = (hasChart(p) && !chartIsPie) || (!chartIsPie && DYNAMIC_CATS.includes(p.category)) || pieDyn;
   const isStatic = chartIsPie || STATIC_CATS.includes(p.category);
   // Mẫu riêng của dạng đề (vd "Bar chart (Dynamic)") thay cho mẫu chung cùng loại (Dynamic / Static)
   const ownKinds = new Set((tplRes.data || []).filter((t) => t.category && t.category === p.category && t.kind).map((t) => t.kind));
@@ -1575,7 +1599,7 @@ async function viewWrite(ctx) {
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
-              ${(chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
+              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'stable', 'rank', 'compare', 'similar'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">${chartIsPie
