@@ -253,22 +253,26 @@ function parsePieText(lines) {
 //   # Tên bảng 1
 //   Greece | 39.9, 42.5
 //   # Tên bảng 2 ...
+//   Cột phụ: % change (chỉ để hiển thị, không bấm được)  →  Greece | 39.9, 42.5 | +10.2%
 function parseTableText(lines) {
   const chart = { type: 'table', title: '', unit: '', decimals: 0, series: [] };
   let columns = [];
+  let extra = [];
   let cur = null;
   const dec = (v) => ((v.replace(/[%$]/g, '').split('.')[1] || '').length);
   const seenDec = new Set();
   for (const line of lines) {
     if (line.startsWith('#')) {
       cur = { name: line.replace(/^#+\s*/, ''), columns: [...columns], rows: [] };
+      if (extra.length) cur.extraCols = extra.map((n) => ({ name: n, values: [] }));
       chart.series.push(cur);
       continue;
     }
-    const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit|loại|loai|type|cột|cot|columns?|hiển thị|hien thi|display|màu|mau|colors?|chiều|chieu)\s*:\s*(.*)$/i);
+    const meta = line.match(/^(tiêu đề|tieu de|title|đơn vị|don vi|unit|loại|loai|type|cột|cot|columns?|hiển thị|hien thi|display|màu|mau|colors?|chiều|chieu|cột phụ|cot phu|extra columns?)\s*:\s*(.*)$/i);
     if (meta) {
       const k = meta[1].toLowerCase();
       if (/^(loại|loai|type)$/.test(k) && /bar|cột|cot/i.test(meta[2])) chart.display = 'bar';
+      if (/^(loại|loai|type)$/.test(k) && /dynamic|thời gian|thoi gian/i.test(meta[2])) chart.dynamic = true;
       if (/^(hiển thị|hien thi|display)$/.test(k) && /bar|cột|cot/i.test(meta[2])) chart.display = 'bar';
       if (/^(chiều|chieu)$/.test(k)) chart.orientation = /dọc|doc|vertical/i.test(meta[2]) ? 'vertical' : 'horizontal';
       if (/^(màu|mau|color|colors)$/.test(k)) {
@@ -277,7 +281,10 @@ function parseTableText(lines) {
       }
       if (/^(tiêu đề|tieu de|title)$/.test(k)) chart.title = meta[2].trim();
       else if (/^(đơn vị|don vi|unit)$/.test(k)) chart.unit = meta[2].trim();
-      else if (/^(cột|cot|column|columns)$/.test(k)) {
+      else if (/^(cột phụ|cot phu|extra columns?)$/.test(k)) {
+        extra = meta[2].split(',').map((x) => x.trim()).filter(Boolean);
+        if (cur && !cur.rows.length) cur.extraCols = extra.map((n) => ({ name: n, values: [] }));
+      } else if (/^(cột|cot|column|columns)$/.test(k)) {
         columns = meta[2].split(',').map((x) => x.trim()).filter(Boolean);
         if (cur && !cur.rows.length) cur.columns = [...columns];
       }
@@ -285,8 +292,14 @@ function parseTableText(lines) {
     }
     const parts = line.split('|').map((x) => x.trim());
     if (parts.length < 2) throw new Error(`Dòng không đúng định dạng: "${line}"`);
-    if (!cur) { cur = { name: chart.title || '', columns: [...columns], rows: [] }; chart.series.push(cur); }
-    const raw = parts[parts.length - 1].split(/;|,(?!\d{3}\b)|\s*,\s+/).map((x) => x.trim()).filter(Boolean);
+    if (!cur) {
+      cur = { name: chart.title || '', columns: [...columns], rows: [] };
+      if (extra.length) cur.extraCols = extra.map((n) => ({ name: n, values: [] }));
+      chart.series.push(cur);
+    }
+    const nx = cur.extraCols?.length && parts.length >= 3 ? parts.length - 2 : 0;
+    (cur.extraCols || []).forEach((c, i) => { c.values.push(nx ? (parts[2 + i] ?? '') : ''); });
+    const raw = parts[nx ? 1 : parts.length - 1].split(/;|,(?!\d{3}\b)|\s*,\s+/).map((x) => x.trim()).filter(Boolean);
     const values = raw.map((v) => {
       const n = Number(v.replace(/[%$]/g, '').replace(/,/g, ''));
       if (!Number.isFinite(n)) throw new Error(`Không đọc được giá trị "${v}" của ${parts[0]}.`);
@@ -309,19 +322,21 @@ function parseTableText(lines) {
 
 export function formatChartText(chart) {
   if (chart && chart.type === 'table') {
-    const out = [chart.display === 'bar' ? 'Loại: bar' : 'Loại: table'];
+    const out = [(chart.display === 'bar' ? 'Loại: bar' : 'Loại: table') + (chart.dynamic ? ' dynamic' : '')];
     if (chart.display === 'bar') {
       out.push(`Chiều: ${chart.orientation === 'vertical' ? 'dọc' : 'ngang'}`);
       if (chart.colors && Object.keys(chart.colors).length) out.push(`Màu: ${Object.entries(chart.colors).map(([k, v]) => `${k} ${v}`).join(', ')}`);
     }
     if (chart.title) out.push(`Tiêu đề: ${chart.title}`);
     if (chart.unit) out.push(`Đơn vị: ${chart.unit}`);
-    let cols = '';
+    let cols = '', xcols = '';
     chart.series.forEach((t) => {
       const c = t.columns.join(', ');
       if (c !== cols) { out.push(`Cột: ${c}`); cols = c; }
+      const xc = (t.extraCols || []).map((x) => x.name).join(', ');
+      if (xc !== xcols) { out.push(`Cột phụ: ${xc}`); xcols = xc; }
       if (t.name || chart.series.length > 1) out.push(`# ${t.name}`);
-      t.rows.forEach((r) => out.push(`${r.name} | ${r.values.map((v) => (chart.decimals === null || chart.decimals === undefined ? String(v) : Number(v).toFixed(chart.decimals))).join(', ')}`));
+      t.rows.forEach((r, ri) => out.push(`${r.name} | ${r.values.map((v) => (chart.decimals === null || chart.decimals === undefined ? String(v) : Number(v).toFixed(chart.decimals))).join(', ')}${(t.extraCols || []).map((x) => ` | ${x.values?.[ri] ?? ''}`).join('')}`));
     });
     return out.join('\n');
   }

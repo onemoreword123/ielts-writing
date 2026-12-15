@@ -782,3 +782,9 @@ table.list tr.clickable:hover td { background: #F3FAF5; }
 .reading-prog-box table { margin-top: 8px; }
 .reading-access .chip-btn { background: #fff; border-color: var(--line); color: var(--ink); }
 .reading-access .chip-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+table.dt td.extra { font-weight: 600; color: var(--mint-ink, #1A5E3D); background: var(--mint-soft, #DDF3E5); cursor: default; }
+.data-tables { overflow-x: auto; }
+.data-tables table.dt { min-width: 100%; }
+table.dt td { font-size: .86rem; padding: 6px 5px; }
+table.dt th { padding: 7px 5px; }
+table.dt td.rh { min-width: 92px; }

@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612151119';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612151617';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612151119';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612151119';
+} from './core.js?v=202612151617';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612151617';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -411,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612151119');
+const loadTeacher = () => import('./teacher.js?v=202612151617');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -812,7 +812,7 @@ const STATIC_CATS = ['Pie chart', 'Bar chart', 'Table', 'Mixed charts', 'Static'
 const isPie = (c) => !!(c && c.type === 'pie');
 const isTable = (c) => !!(c && c.type === 'table');
 const isStaticChart = (c) => isPie(c) || isTable(c);
-const DYNAMIC_CATS = ['Line graph', 'Bar chart', 'Bar chart (Dynamic)', 'Table', 'Mixed charts', 'Dynamic'];
+const DYNAMIC_CATS = ['Line graph', 'Bar chart', 'Bar chart (Dynamic)', 'Table', 'Table (Dynamic)', 'Mixed charts', 'Dynamic'];
 const NOW_YEAR = new Date().getFullYear();
 const hasChart = (p) => !!(p && p.chart && Array.isArray(p.chart.series) && p.chart.series.length);
 const fmtVal = (v, unit) => `${+Number(v).toFixed(2)}${unit === '%' ? '%' : unit ? ' ' + unit : ''}`;
@@ -949,8 +949,12 @@ function pieSVG(chart, { interactive = false } = {}) {
 
 // ---------- Bảng số liệu ----------
 // decimals = null → hiện số đúng như nhập (33 và 43.6); có decimals → cố định số lẻ (38.0)
-const fmtCell = (v, chart) => (chart.decimals === null || chart.decimals === undefined
-  ? String(+Number(v).toFixed(2)) : Number(v).toFixed(chart.decimals));
+const fmtCell = (v, chart) => {
+  const n = Number(v);
+  // số lớn (vd 11,800,000): thêm dấu phẩy ngăn cách hàng nghìn
+  if (Math.abs(n) >= 10000 && Number.isInteger(n)) return n.toLocaleString('en-US');
+  return chart.decimals === null || chart.decimals === undefined ? String(+n.toFixed(2)) : n.toFixed(chart.decimals);
+};
 const pctSuffix = (chart) => (chart.unit === '%' ? '%' : '');
 function tableChartHTML(chart, opts = {}) {
   if (chart.display === 'bar') return barChartSVG(chart, opts);
@@ -958,9 +962,9 @@ function tableChartHTML(chart, opts = {}) {
   return `<div class="data-tables ${interactive ? 'interactive' : ''}">${chart.series.map((t, ti) => `
     ${t.name ? `<div class="dt-title">${esc(t.name)}</div>` : ''}
     <table class="dt">
-      <thead><tr><th>${esc(chart.rowLabel || 'Country')}</th>${t.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <thead><tr><th>${esc(chart.rowLabel || 'Country')}</th>${t.columns.map((c) => `<th>${esc(c)}</th>`).join('')}${(t.extraCols || []).map((c) => `<th>${esc(c.name)}</th>`).join('')}</tr></thead>
       <tbody>${t.rows.map((r, ri) => `<tr class="${isAverageRow(r.name) ? 'avg' : ''}"><td class="rh">${esc(r.name)}</td>${r.values.map((v, ci) =>
-        `<td class="cell" data-cell="${ti}:${ri}:${ci}" title="${esc(`${r.name} · ${t.columns[ci]}: ${fmtCell(v, chart)}${pctSuffix(chart) || ' ' + (chart.unit || '')}`)}">${fmtCell(v, chart)}${pctSuffix(chart)}</td>`).join('')}</tr>`).join('')}</tbody>
+        `<td class="cell" data-cell="${ti}:${ri}:${ci}" title="${esc(`${r.name} · ${t.columns[ci]}: ${fmtCell(v, chart)}${pctSuffix(chart) || ' ' + (chart.unit || '')}`)}">${fmtCell(v, chart)}${pctSuffix(chart)}</td>`).join('')}${(t.extraCols || []).map((c) => `<td class="extra">${esc(c.values?.[ri] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>
     </table>`).join('')}${chart.unit && chart.unit !== '%' ? `<div class="small muted" style="text-align:right">Đơn vị: ${esc(chart.unit)}</div>` : ''}</div>`;
 }
 
@@ -1026,7 +1030,7 @@ function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
     const dd = chart.decimals === null || chart.decimals === undefined ? 1 : chart.decimals;
     const d = +(a.value - x).toFixed(dd);
     if (d === 0) return 'bằng nhau';
-    const amt = `${+Math.abs(d).toFixed(dd)}${chart.unit === '%' ? ' điểm %' : chart.unit ? ' ' + esc(chart.unit) : ''}`;
+    const amt = `${fmtCell(+Math.abs(d).toFixed(dd), chart)}${chart.unit === '%' ? ' điểm %' : chart.unit ? ' ' + esc(chart.unit) : ''}`;
     return `${who}${d > 0 ? 'cao hơn' : 'thấp hơn'} ${amt}`;
   };
   // Tên ngắn cho bảng khác: lấy phần chữ khác biệt (vd "part-time")
@@ -1036,9 +1040,16 @@ function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
     const label = w.join(' ') || (other.length > 30 ? other.slice(0, 28) + '…' : other);
     return label.charAt(0).toUpperCase() + label.slice(1);
   };
-  const kinds = ['single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
+  // Bảng theo thời gian (vd 2010 → 2014): xu hướng của hàng từ cột đầu đến cột cuối
+  let trend = null;
+  if (chart.dynamic && row.values.length > 1) {
+    const v0 = Number(row.values[0]), v1 = Number(row.values[row.values.length - 1]);
+    const pct = v0 ? ((v1 - v0) / Math.abs(v0)) * 100 : 0;
+    trend = { tk: Math.abs(pct) < 1 ? 'stable' : v1 > v0 ? 'rise' : 'fall', d: v1 - v0, pct, from: t.columns[0], to: t.columns[t.columns.length - 1] };
+  }
+  const kinds = [...(trend ? [trend.tk] : []), 'single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
   const hasNear = a.nearCols.length || a.nearRows.length;
-  const def = kind || (hasNear ? 'similar' : (a.isTop || a.isBottom) ? 'rank' : 'compare');
+  const def = kind || (trend && tplByKind[trend.tk] ? trend.tk : hasNear ? 'similar' : (a.isTop || a.isBottom) ? 'rank' : 'compare');
   const cur = kinds.includes(def) ? def : kinds[0];
   const cw = chart.display === 'bar' ? 'nhóm' : 'cột';
   const badge = a.isAvg ? '<span class="trend-badge none">Mức trung bình</span>'
@@ -1048,6 +1059,7 @@ function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
   return `
     <div class="panel-head">${badge} <strong>${esc(row.name)}</strong> <span class="muted">${esc(col)}: <b>${f(a.value)}${chart.unit === '%' ? '' : u}</b></span></div>
     ${t.name && chart.series.length > 1 ? `<div class="small muted" style="margin:-4px 0 6px">${esc(t.name)}</div>` : ''}
+    ${trend ? `<div class="degree-hint">${trend.tk === 'rise' ? '📈 Tăng' : trend.tk === 'fall' ? '📉 Giảm' : '➖ Gần như không đổi'} từ ${esc(trend.from)} đến ${esc(trend.to)}: <b>${f(row.values[0])} → ${f(row.values[row.values.length - 1])}</b> (${trend.d >= 0 ? '+' : '−'}${fmtCell(Math.abs(trend.d), chart)}${u}${t.extraCols?.length ? '' : `, ${trend.pct >= 0 ? '+' : '−'}${Math.abs(trend.pct).toFixed(1)}%`})</div>` : ''}
     <div class="data-chips">
       ${a.otherCols.map((o) => `<span>${esc(o.name)}: <b>${f(o.value)}</b> (${diff(o.value, esc(col) + ' ')})</span>`).join('')}
       ${a.avg ? `<span>${esc(a.avg.name)}: <b>${f(a.avg.value)}</b> (${diff(a.avg.value)})</span>` : ''}
@@ -1708,8 +1720,10 @@ async function viewWrite(ctx) {
   const pasteAllowed = () => pasteUntil > Date.now();
   const chartIsPie = hasChart(p) && isStaticChart(p.chart);
   const pieDyn = hasChart(p) && isPie(p.chart) && (p.chart.dynamic || /dynamic/i.test(p.category || ''));
+  // Bảng theo thời gian (vd 2010, 2012, 2014): dùng cả mẫu Dynamic (tăng / giảm) lẫn mẫu Static (so sánh, xếp hạng)
+  const tableDyn = hasChart(p) && isTable(p.chart) && (p.chart.dynamic || /dynamic/i.test(p.category || ''));
   if (pieDyn) p.chart.dynamic = true;
-  const isDynamic = (hasChart(p) && !chartIsPie) || (!chartIsPie && DYNAMIC_CATS.includes(p.category)) || pieDyn;
+  const isDynamic = (hasChart(p) && !chartIsPie) || (!chartIsPie && DYNAMIC_CATS.includes(p.category)) || pieDyn || tableDyn;
   const isStatic = chartIsPie || STATIC_CATS.includes(p.category);
   // Mẫu riêng của dạng đề (vd "Bar chart (Dynamic)") thay cho mẫu chung cùng loại (Dynamic / Static)
   const ownKinds = new Set((tplRes.data || []).filter((t) => t.category && t.category === p.category && t.kind).map((t) => t.kind));
@@ -1761,7 +1775,7 @@ async function viewWrite(ctx) {
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
-              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'multiply', 'stable', ...(p.chart.series.length > 2 ? ['phases', 'peak', 'trough'] : []), 'rank', 'compare', 'overtake', 'similar'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
+              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'multiply', 'stable', ...(p.chart.series.length > 2 ? ['phases', 'peak', 'trough'] : []), 'rank', 'compare', 'overtake', 'similar'] : tableDyn ? ['intro', 'overview', 'rise', 'fall', 'stable', 'single', 'rank', 'compare', 'similar', 'degree', 'connector'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">${chartIsPie
