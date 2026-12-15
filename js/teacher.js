@@ -2,16 +2,16 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111600';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612111600';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612151107';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612151107';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612111600';
+} from './feedback.js?v=202612151107';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
   richClean, richNoColor, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
-} from './app.js?v=202612111600';
+} from './app.js?v=202612151107';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -2083,4 +2083,172 @@ export async function viewLiveWatch(ctx) {
     ch.send({ type: 'broadcast', event: 'unwatch', payload: {} });
     sb.removeChannel(ch);
   });
+}
+
+// =====================================================================
+//  READING: tải bài học HTML lên, mở cho lớp / từng học sinh, xem tiến độ
+// =====================================================================
+const READING_MAX = 1.5 * 1024 * 1024;
+function readingTitleOf(html, fallback) {
+  const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const t = m ? m[1].replace(/\s+/g, ' ').trim() : '';
+  return t || fallback.replace(/\.html?$/i, '').replace(/[_-]+/g, ' ');
+}
+function readingDescOf(html) {
+  const m = html.match(/<meta[^>]+name=["'](?:description|claude:search)["'][^>]*content=["']([^"']*)["']/i);
+  if (!m) return '';
+  const d = m[1].trim();
+  return d.length <= 220 ? d : d.slice(0, 220).replace(/\s+\S*$/, '') + '…';
+}
+function pickHtmlFile() {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.html,.htm,text/html';
+    inp.addEventListener('change', async () => {
+      const f = inp.files?.[0];
+      if (!f) { resolve(null); return; }
+      if (f.size > READING_MAX) { toast('File quá lớn (tối đa 1,5 MB). Bài học có ảnh nặng nên nén ảnh trước.', 'error', 7000); resolve(null); return; }
+      const html = await f.text();
+      if (!/<(html|body|script|style|div|p)\b/i.test(html)) { toast('File này không giống một trang HTML.', 'error', 6000); resolve(null); return; }
+      resolve({ html, name: f.name });
+    });
+    inp.click();
+  });
+}
+
+export async function viewReadingAdmin(ctx) {
+  const [lessons, access, classes, students, progress] = await Promise.all([
+    fetchAll(() => sb.from('reading_lessons').select('id, title, description, sort_order, created_at, updated_at').order('sort_order').order('id')),
+    fetchAll(() => sb.from('reading_access').select('id, lesson_id, class_id, student_id')),
+    fetchAll(() => sb.from('classes').select('id, code, level').order('code')),
+    fetchAll(() => sb.from('profiles').select('id, full_name, username, class_id').eq('role', 'student').order('full_name')),
+    fetchAll(() => sb.from('reading_progress').select('student_id, lesson_id, correct, total, updated_at')),
+  ]).catch((e) => {
+    if (/reading_/.test(e?.message || '')) throw new Error('CSDL chưa có bảng Reading. Hãy chạy đoạn SQL "READING" trong supabase/schema.sql (Supabase → SQL Editor).');
+    throw e;
+  });
+  if (!ctx.alive()) return;
+  const sOf = Object.fromEntries(students.map((x) => [x.id, x]));
+  const cOf = Object.fromEntries(classes.map((x) => [x.id, x]));
+
+  const lessonHTML = (l, i) => {
+    const acc = access.filter((a) => a.lesson_id === l.id);
+    const clsOpen = new Set(acc.filter((a) => a.class_id).map((a) => a.class_id));
+    const stuRows = acc.filter((a) => a.student_id);
+    const stuOpen = new Set(stuRows.map((a) => a.student_id));
+    const who = students.filter((s) => stuOpen.has(s.id) || clsOpen.has(s.class_id));
+    const pOf = Object.fromEntries(progress.filter((p) => p.lesson_id === l.id).map((p) => [p.student_id, p]));
+    const started = who.filter((s) => pOf[s.id]).length;
+    return `
+    <div class="card reading-admin" data-lesson="${l.id}">
+      <div class="row" style="align-items:flex-start;gap:14px;flex-wrap:wrap">
+        <div class="reading-ico">📖</div>
+        <div style="flex:1;min-width:240px"><h3 style="margin:0 0 4px">${esc(l.title || 'Bài đọc')}</h3>
+          ${l.description ? `<p class="small muted" style="margin:0 0 4px">${esc(l.description)}</p>` : ''}
+          <span class="small muted">Cập nhật ${fmtDate(l.updated_at || l.created_at)}</span></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <a class="btn ghost small" href="#/reading/${l.id}">👁 Xem thử</a>
+          <button class="btn ghost small" data-redit="${l.id}">✏️ Đổi tên</button>
+          <button class="btn ghost small" data-rfile="${l.id}">📄 Thay file</button>
+          ${i > 0 ? `<button class="btn ghost small" data-rup="${l.id}" title="Đưa lên trên">↑</button>` : ''}
+          <button class="btn ghost small danger" data-rdel="${l.id}">🗑</button>
+        </div>
+      </div>
+      <div class="reading-access">
+        <div><span class="small muted">Mở cho lớp:</span>
+          ${classes.length ? classes.map((c) => `<button type="button" class="chip-btn ${clsOpen.has(c.id) ? 'active' : ''}" data-rcls="${c.id}">${clsOpen.has(c.id) ? '✓ ' : ''}${esc(c.code)}</button>`).join('') : '<span class="small muted">Chưa có lớp</span>'}</div>
+        <div><span class="small muted">Mở cho riêng học sinh:</span>
+          ${stuRows.map((a) => `<span class="chip-btn active">${esc(sOf[a.student_id]?.full_name || '?')}${sOf[a.student_id]?.class_id ? ` <small>(${esc(cOf[sOf[a.student_id].class_id]?.code || '')})</small>` : ''} <button type="button" class="x" data-rstu-del="${a.id}" title="Đóng bài với học sinh này">×</button></span>`).join('')}
+          <select class="filter-select small" data-rstu-add="${l.id}"><option value="">+ Thêm học sinh…</option>
+            ${students.filter((s) => !stuOpen.has(s.id)).map((s) => `<option value="${s.id}">${esc(s.full_name)}${s.class_id ? ` (${esc(cOf[s.class_id]?.code || '')})` : ''}</option>`).join('')}</select></div>
+      </div>
+      ${who.length ? `<details class="reading-prog-box"><summary>📊 Tiến độ: ${started}/${who.length} học sinh đã làm</summary>
+        <table class="list"><thead><tr><th>Học sinh</th><th>Lớp</th><th>Kết quả</th><th>Lần cuối</th></tr></thead><tbody>
+        ${who.map((s) => { const p = pOf[s.id]; const pct = p?.total ? Math.round((p.correct / p.total) * 100) : 0; return `<tr><td>${esc(s.full_name)}</td><td>${esc(cOf[s.class_id]?.code || '')}</td>
+          <td>${p ? `<div class="reading-prog"><span><i style="width:${pct}%"></i></span><small>${p.correct}/${p.total} đúng</small></div>` : '<span class="muted small">Chưa mở bài</span>'}</td>
+          <td class="small muted">${p ? fmtDate(p.updated_at) : ''}</td></tr>`; }).join('')}
+        </tbody></table></details>` : '<p class="small muted" style="margin:10px 0 0">Chưa mở cho ai: học sinh chưa thấy bài này.</p>'}
+    </div>`;
+  };
+
+  $app.innerHTML = `
+    <div class="page-head"><div><h1>📖 Reading</h1>
+      <p class="muted">Tải bài học dạng file .html lên, rồi bấm tên lớp (hoặc chọn từng học sinh) để mở bài. Học sinh chỉ thấy và tải được bài đã mở cho mình; bài chỉ tải khi học sinh bấm vào học, nên không làm chậm trang.</p></div>
+      <button class="btn" id="r-add">➕ Thêm bài (file .html)</button></div>
+    ${lessons.length ? lessons.map(lessonHTML).join('') : '<div class="card empty">Chưa có bài Reading nào. Bấm “Thêm bài” để tải file .html lên.</div>'}`;
+
+  const reload = () => { if (ctx.alive()) viewReadingAdmin(ctx); };
+  const fail = (e) => { toast('Không lưu được: ' + e.message, 'error', 7000); };
+
+  document.getElementById('r-add').addEventListener('click', async () => {
+    const f = await pickHtmlFile(); if (!f) return;
+    const title = readingTitleOf(f.html, f.name);
+    const maxSort = lessons.reduce((m, l) => Math.max(m, l.sort_order || 0), 0);
+    const { error } = await sb.from('reading_lessons').insert({ title, description: readingDescOf(f.html), html: f.html, sort_order: maxSort + 1 });
+    if (error) { fail(error); return; }
+    toast(`Đã thêm “${title}”. Bấm tên lớp để mở bài cho học sinh.`, 'ok', 5000); reload();
+  });
+  $app.querySelectorAll('[data-rfile]').forEach((b) => b.addEventListener('click', async () => {
+    const f = await pickHtmlFile(); if (!f) return;
+    if (!await confirmBox('Thay file bài học?', '<p>Nội dung bài sẽ được thay bằng file mới. Bài làm đã lưu của học sinh vẫn giữ (nếu file mới đổi câu hỏi, có thể lệch).</p>', 'Thay file')) return;
+    const { error } = await sb.from('reading_lessons').update({ html: f.html, updated_at: new Date().toISOString() }).eq('id', Number(b.dataset.rfile));
+    if (error) { fail(error); return; }
+    toast('Đã thay file.', 'ok'); reload();
+  }));
+  $app.querySelectorAll('[data-redit]').forEach((b) => b.addEventListener('click', async () => {
+    const l = lessons.find((x) => x.id === Number(b.dataset.redit));
+    const vals = { t: l.title, d: l.description };
+    const ok = await modal({
+      title: 'Tên và mô tả bài',
+      body: `<div class="field"><label>Tên bài</label><input id="rt" value="${esc(l.title)}"></div>
+        <div class="field"><label>Mô tả ngắn (học sinh thấy)</label><textarea id="rd" rows="3">${esc(l.description)}</textarea></div>`,
+      actions: [{ label: 'Huỷ', value: null, cls: 'ghost' }, { label: 'Lưu', value: 'ok' }],
+      onMount: (w) => {
+        const rt = w.querySelector('#rt'), rd = w.querySelector('#rd');
+        rt.addEventListener('input', () => { vals.t = rt.value.trim(); });
+        rd.addEventListener('input', () => { vals.d = rd.value.trim(); });
+      },
+    });
+    if (ok !== 'ok') return;
+    const { error } = await sb.from('reading_lessons').update({ title: vals.t || l.title, description: vals.d, updated_at: new Date().toISOString() }).eq('id', l.id);
+    if (error) { fail(error); return; }
+    reload();
+  }));
+  $app.querySelectorAll('[data-rup]').forEach((b) => b.addEventListener('click', async () => {
+    const i = lessons.findIndex((x) => x.id === Number(b.dataset.rup)); if (i < 1) return;
+    const a = lessons[i], c = lessons[i - 1];
+    const [r1, r2] = await Promise.all([
+      sb.from('reading_lessons').update({ sort_order: i - 1 }).eq('id', a.id),
+      sb.from('reading_lessons').update({ sort_order: i }).eq('id', c.id),
+    ]);
+    if (r1.error || r2.error) { fail(r1.error || r2.error); return; }
+    await Promise.all(lessons.filter((x, j) => j !== i && j !== i - 1 && x.sort_order !== j).map((x) => sb.from('reading_lessons').update({ sort_order: lessons.indexOf(x) }).eq('id', x.id)));
+    reload();
+  }));
+  $app.querySelectorAll('[data-rdel]').forEach((b) => b.addEventListener('click', async () => {
+    const l = lessons.find((x) => x.id === Number(b.dataset.rdel));
+    if (!await confirmBox('Xoá bài Reading?', `<p>Xoá hẳn “${esc(l.title)}” và toàn bộ bài làm, tiến độ của học sinh với bài này. <b>Không khôi phục được.</b></p>`, 'Xoá hẳn', 'danger')) return;
+    const { error } = await sb.from('reading_lessons').delete().eq('id', l.id);
+    if (error) { fail(error); return; }
+    toast('Đã xoá bài.', 'ok'); reload();
+  }));
+  $app.querySelectorAll('[data-rcls]').forEach((b) => b.addEventListener('click', async () => {
+    const lid = Number(b.closest('[data-lesson]').dataset.lesson), cid = Number(b.dataset.rcls);
+    const row = access.find((a) => a.lesson_id === lid && a.class_id === cid);
+    b.disabled = true;
+    const { error } = row ? await sb.from('reading_access').delete().eq('id', row.id) : await sb.from('reading_access').insert({ lesson_id: lid, class_id: cid });
+    if (error) { b.disabled = false; fail(error); return; }
+    toast(row ? `Đã đóng bài với lớp ${cOf[cid]?.code}` : `Đã mở bài cho lớp ${cOf[cid]?.code}`, 'ok'); reload();
+  }));
+  $app.querySelectorAll('[data-rstu-add]').forEach((sel) => sel.addEventListener('change', async () => {
+    if (!sel.value) return;
+    const { error } = await sb.from('reading_access').insert({ lesson_id: Number(sel.dataset.rstuAdd), student_id: sel.value });
+    if (error) { fail(error); return; }
+    toast(`Đã mở bài cho ${sOf[sel.value]?.full_name}`, 'ok'); reload();
+  }));
+  $app.querySelectorAll('[data-rstu-del]').forEach((b) => b.addEventListener('click', async () => {
+    const { error } = await sb.from('reading_access').delete().eq('id', Number(b.dataset.rstuDel));
+    if (error) { fail(error); return; }
+    reload();
+  }));
 }

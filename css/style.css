@@ -759,3 +759,26 @@ table.list tr.clickable:hover td { background: #F3FAF5; }
 @media (max-width: 900px) { .topbar { flex-wrap: wrap; } }
 .topbar { gap: 14px; padding: 12px 22px; }
 @media (max-width: 1440px) { #user-name { display: none; } .topbar nav { gap: 2px; } }
+
+/* ---------- READING ---------- */
+.reading-list { display: grid; gap: 14px; }
+.reading-card { display: flex; align-items: center; gap: 16px; text-decoration: none; color: inherit; transition: transform .15s, box-shadow .15s; }
+.reading-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.reading-card h3 { margin: 0 0 4px; }
+.reading-body { flex: 1; min-width: 0; }
+.reading-ico { width: 48px; height: 48px; flex: none; border-radius: 14px; display: grid; place-items: center; font-size: 24px; background: color-mix(in srgb, var(--mint) 22%, #fff); }
+.reading-prog { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.reading-prog span { width: 140px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.reading-prog i { display: block; height: 100%; background: var(--mint); }
+.reading-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -10px 0 10px; }
+.reading-frame { display: block; width: 100%; height: calc(100vh - 150px); min-height: 560px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.reading-admin { margin-bottom: 14px; }
+.reading-access { display: grid; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.reading-access > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.reading-access .chip-btn .x { border: 0; background: none; color: inherit; cursor: pointer; font-weight: 700; padding: 0 0 0 4px; }
+.reading-access select { padding: 4px 8px; font-size: .82rem; }
+.reading-prog-box { margin-top: 12px; }
+.reading-prog-box summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+.reading-prog-box table { margin-top: 8px; }
+.reading-access .chip-btn { background: #fff; border-color: var(--line); color: var(--ink); }
+.reading-access .chip-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }

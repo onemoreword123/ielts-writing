@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612111600';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612151107';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612111600';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612111600';
+} from './core.js?v=202612151107';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612151107';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -225,6 +225,7 @@ async function setSession(session) {
     state.profile = data || null;
     // Giáo viên: tải sẵn phần giáo viên ở nền để mở trang không phải chờ
     if (state.profile?.role === 'teacher') setTimeout(() => loadTeacher().catch(() => {}), 0);
+    else await refreshHasReading();
   }
   return true;
 }
@@ -313,8 +314,8 @@ function renderNav() {
   document.getElementById('user-name').textContent =
     state.profile.full_name + (state.profile.role === 'teacher' ? ' (Giáo viên)' : '');
   const links = state.profile.role === 'teacher'
-    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/live', '🔴 Đang viết'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
-    : [['#/home', 'Đề bài'], ['#/submissions', 'Bài đã nộp'], ['#/stats', 'Lỗi của tôi']];
+    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/live', '🔴 Đang viết'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/t/reading', '📖 Reading'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
+    : [['#/home', 'Đề bài'], ['#/submissions', 'Bài đã nộp'], ...(state.hasReading ? [['#/reading', '📖 Reading']] : []), ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
   refreshPastePill();
@@ -410,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612111600');
+const loadTeacher = () => import('./teacher.js?v=202612151107');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -431,6 +432,9 @@ const routes = [
   [/^#\/t\/live\/([0-9a-z-]+)$/, 'teacher', T('viewLiveWatch')],
   [/^#\/t\/sample\/(new|\d+)$/, 'teacher', T('viewSampleEdit')],
   [/^#\/sample\/(\d+)$/, 'any', viewSample],
+  [/^#\/reading$/, 'student', viewReadingList],
+  [/^#\/reading\/(\d+)$/, 'any', viewReadingLesson],
+  [/^#\/t\/reading$/, 'teacher', T('viewReadingAdmin')],
 ];
 
 async function route() {
@@ -536,6 +540,9 @@ function studentHeroHTML(subs, pending) {
 }
 
 async function viewStudentHome(ctx) {
+  // giáo viên vừa mở / đóng bài Reading → cập nhật thanh menu
+  const had = state.hasReading;
+  refreshHasReading().then(() => { if (state.hasReading !== had && ctx.alive()) renderNav(); });
   const [{ data: prompts, error: e1 }, { data: subs, error: e2 }, samples] = await Promise.all([
     sb.from('prompts').select('id, task_type, category, title, prompt, time_limit_min, min_words, created_at')
       .eq('is_active', true).order('created_at', { ascending: false }),
@@ -600,6 +607,104 @@ async function viewStudentHome(ctx) {
     document.querySelectorAll('#ftabs button').forEach((x) => x.classList.toggle('active', x === b));
     renderList(b.dataset.f);
   }));
+}
+
+// =====================================================================
+//  READING: bài học tương tác (file HTML giáo viên tải lên, lưu trong CSDL).
+//  Học sinh chỉ thấy bài giáo viên đã mở cho lớp / cho riêng mình. Bài chỉ tải khi mở.
+// =====================================================================
+async function refreshHasReading() {
+  if (!state.user || state.profile?.role !== 'student') { state.hasReading = false; return; }
+  try {
+    const { count, error } = await sb.from('reading_access').select('id', { count: 'exact', head: true });
+    state.hasReading = !error && count > 0;
+  } catch { state.hasReading = false; }
+}
+
+// Script chèn vào đầu bài học: lưu bài làm theo từng tài khoản, báo điểm, sửa link mục lục, chặn sao chép
+function readingShim(prefix, noCopy) {
+  return `<script>(function(){
+var P=${JSON.stringify(prefix)},S=Storage.prototype,g=S.getItem,s=S.setItem,r=S.removeItem;
+var post=function(m){try{m.rl=1;parent.postMessage(m,'*')}catch(e){}};
+S.getItem=function(k){return g.call(this,P+k)};
+S.setItem=function(k,v){s.call(this,P+k,v);post({t:'state',k:String(k),v:String(v)})};
+S.removeItem=function(k){r.call(this,P+k);post({t:'state',k:String(k),v:null})};
+addEventListener('lesson-progress',function(e){post({t:'progress',d:e.detail})});
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;e.preventDefault();var el=document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));if(el)scrollTo({top:el.getBoundingClientRect().top+scrollY-70,behavior:'smooth'})},true);
+${noCopy ? `['copy','cut','contextmenu','dragstart'].forEach(function(t){document.addEventListener(t,function(e){e.preventDefault()},true)});
+document.addEventListener('DOMContentLoaded',function(){var st=document.createElement('style');st.textContent='*{-webkit-user-select:none;user-select:none}';document.head.appendChild(st)});` : ''}
+})();<\/script>`;
+}
+
+// Gắn bài học vào khung (iframe cùng nguồn). opts: lessonId, saved (state đã lưu), onState, onProgress
+function mountReading(frame, html, { lessonId, saved = {}, noCopy = false, onState, onProgress }) {
+  const prefix = `rl:${state.user.id}:${lessonId}:`;
+  // nạp bài làm đã lưu trên máy chủ (nếu có) để học tiếp trên máy khác
+  Object.entries(saved || {}).forEach(([k, v]) => { try { if (v != null) localStorage.setItem(prefix + k, v); } catch { /* bỏ qua */ } });
+  const shim = readingShim(prefix, noCopy);
+  const doc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + shim) : shim + html;
+  const onMsg = (e) => {
+    if (e.source !== frame.contentWindow || !e.data || e.data.rl !== 1) return;
+    if (e.data.t === 'state') onState?.(e.data.k, e.data.v);
+    else if (e.data.t === 'progress') onProgress?.(e.data.d || {});
+  };
+  window.addEventListener('message', onMsg);
+  onCleanup(() => window.removeEventListener('message', onMsg));
+  frame.srcdoc = doc;
+}
+
+async function viewReadingList(ctx) {
+  const [{ data: lessons, error }, { data: prog }] = await Promise.all([
+    sb.from('reading_lessons').select('id, title, description, sort_order, created_at').order('sort_order').order('id'),
+    sb.from('reading_progress').select('lesson_id, correct, total, updated_at').eq('student_id', state.user.id),
+  ]);
+  if (!ctx.alive()) return;
+  if (error) throw error;
+  const pOf = Object.fromEntries((prog || []).map((x) => [x.lesson_id, x]));
+  $app.innerHTML = `
+    <div class="page-head"><div><h1>📖 Reading</h1><p class="muted">Các bài đọc giáo viên đã mở cho bạn. Bài làm được lưu tự động, học tiếp được trên máy khác.</p></div></div>
+    ${lessons?.length ? `<div class="reading-list">${lessons.map((l) => {
+      const p = pOf[l.id]; const pct = p?.total ? Math.round((p.correct / p.total) * 100) : 0;
+      return `<a class="card reading-card" href="#/reading/${l.id}">
+        <div class="reading-ico">📖</div>
+        <div class="reading-body"><h3>${esc(l.title || 'Bài đọc')}</h3>${l.description ? `<p class="muted small">${esc(l.description)}</p>` : ''}
+          <div class="reading-prog"><span><i style="width:${pct}%"></i></span><small>${p?.total ? `${p.correct}/${p.total} câu đúng` : 'Chưa làm'}</small></div></div>
+        <span class="btn">${p ? 'Học tiếp' : 'Bắt đầu'} →</span></a>`;
+    }).join('')}</div>` : '<div class="card empty">Giáo viên chưa mở bài đọc nào cho bạn.</div>'}`;
+}
+
+async function viewReadingLesson(ctx) {
+  const id = Number(ctx.params[0]);
+  const isTeacher = state.profile.role === 'teacher';
+  const [{ data: l, error }, prog] = await Promise.all([
+    sb.from('reading_lessons').select('id, title, html').eq('id', id).maybeSingle(),
+    isTeacher ? Promise.resolve({ data: null }) : sb.from('reading_progress').select('state, correct, total').eq('student_id', state.user.id).eq('lesson_id', id).maybeSingle(),
+  ]);
+  if (!ctx.alive()) return;
+  if (error) throw error;
+  if (!l) { renderError('Không mở được bài đọc này (có thể giáo viên đã đóng bài).'); return; }
+  $app.innerHTML = `
+    <div class="reading-top"><a class="btn ghost small" href="${isTeacher ? '#/t/reading' : '#/reading'}">← Danh sách bài</a>
+      <strong>${esc(l.title)}</strong>${isTeacher ? '<span class="badge">Xem thử: bài làm của giáo viên không được lưu</span>' : '<span class="small muted" id="rl-save"></span>'}</div>
+    <iframe class="reading-frame" id="rl-frame" title="${esc(l.title)}"></iframe>`;
+  const frame = document.getElementById('rl-frame');
+  if (isTeacher) { mountReading(frame, l.html, { lessonId: id }); return; }
+  const st = { ...(prog.data?.state || {}) };
+  let correct = prog.data?.correct || 0, total = prog.data?.total || 0, timer = null, dirty = false;
+  const label = document.getElementById('rl-save');
+  const save = async () => {
+    timer = null; if (!dirty) return; dirty = false;
+    const { error: e } = await sb.from('reading_progress').upsert({ student_id: state.user.id, lesson_id: id, state: st, correct, total, updated_at: new Date().toISOString() });
+    if (label?.isConnected) label.textContent = e ? '⚠️ Chưa lưu được, sẽ thử lại' : '✓ Đã lưu';
+    if (e) { dirty = true; timer = setTimeout(save, 8000); }
+  };
+  const queue = () => { dirty = true; if (label) label.textContent = 'Đang lưu…'; if (!timer) timer = setTimeout(save, 1500); };
+  onCleanup(() => { if (timer) { clearTimeout(timer); save(); } });
+  mountReading(frame, l.html, {
+    lessonId: id, saved: st, noCopy: true,
+    onState: (k, v) => { if (v == null) delete st[k]; else st[k] = v; queue(); },
+    onProgress: (d) => { const c = Number(d.correct) || 0, t = Number(d.total) || 0; if (c !== correct || t !== total) { correct = c; total = t; queue(); } },
+  });
 }
 
 // ---------- Học sinh: trang "Bài đã nộp" ----------
@@ -2596,5 +2701,6 @@ new MutationObserver(() => attachSplitters($app)).observe($app, { childList: tru
 // Dùng chung với teacher.js
 export {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
+  refreshHasReading,
   richClean, richNoColor, richPlain, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
 };
