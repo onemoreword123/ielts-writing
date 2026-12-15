@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612151107';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612151119';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612151107';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612151107';
+} from './core.js?v=202612151119';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612151119';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -411,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612151107');
+const loadTeacher = () => import('./teacher.js?v=202612151119');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -621,6 +621,32 @@ async function refreshHasReading() {
   } catch { state.hasReading = false; }
 }
 
+// Giao diện chung cho mọi bài Reading: nền trắng, màu xanh lá của trang, font Mulish, cỡ chữ đồng đều
+const READING_THEME = `@import url('https://fonts.googleapis.com/css2?family=Mulish:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap');
+:root,:root[data-theme]{color-scheme:light!important;
+--bg:#ffffff;--ink:#1E4A38;--mut:#557064;--line:#D9EEE0;--card:#F3FAF5;--blue:#DDF3E5;--acc:#2E8B5A;--ok:#2E8B5A;--hl:#BFEBD0;--mint:#5DBE8A}
+html,body{background:#fff!important;color:var(--ink)}
+body,button,input,select,textarea{font-family:'Mulish',system-ui,-apple-system,'Segoe UI',sans-serif!important}
+body{font-size:16px!important;line-height:1.65!important}
+header{background:var(--blue)!important;color:var(--ink)!important}
+header .kick,header .sub{opacity:1!important;color:var(--mut)!important}
+h1{font-size:30px!important;line-height:1.2!important}
+h2{font-size:22px!important;line-height:1.3!important}
+h3{font-size:17px!important}
+h4{font-size:17px!important}
+.sub,.big,.sent,.qs,.rule .exs,.passage,.lead,p,li{font-size:16px!important}
+.big,.sent,.rule .exs{line-height:2.5!important}
+small,.note,.n,.ph .sc,.words,.msg,.fb,.tools button,.toc a,.prog,.stage,.ask,.kick,h3 small{font-size:14px!important}
+.sent,.qs{font-weight:700!important;font-style:normal!important}
+.qq{font-weight:600}
+.grow .ctl .btn,.btn{background:var(--acc)!important;border-color:var(--acc)!important;color:#fff!important}
+.rule{border-left-color:var(--mint)!important}
+.ph .no,.stage,.passage h4,.vw.open::after,.words button.open::after,.vgrid button.open::after{color:var(--acc)!important}
+.vw{border-bottom-color:var(--mint)!important}
+.dots i.on,.prog i{background:var(--mint)!important}
+.ev.on{background:var(--hl)!important;box-shadow:0 0 0 3px var(--hl)!important;color:var(--ink)!important}
+button:focus-visible,[tabindex]:focus-visible{outline-color:var(--mint)!important}`;
+
 // Script chèn vào đầu bài học: lưu bài làm theo từng tài khoản, báo điểm, sửa link mục lục, chặn sao chép
 function readingShim(prefix, noCopy) {
   return `<script>(function(){
@@ -629,6 +655,7 @@ var post=function(m){try{m.rl=1;parent.postMessage(m,'*')}catch(e){}};
 S.getItem=function(k){return g.call(this,P+k)};
 S.setItem=function(k,v){s.call(this,P+k,v);post({t:'state',k:String(k),v:String(v)})};
 S.removeItem=function(k){r.call(this,P+k);post({t:'state',k:String(k),v:null})};
+document.addEventListener('DOMContentLoaded',function(){var th=document.createElement('style');th.textContent=${JSON.stringify(READING_THEME)};document.body.appendChild(th)});
 addEventListener('lesson-progress',function(e){post({t:'progress',d:e.detail})});
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;e.preventDefault();var el=document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));if(el)scrollTo({top:el.getBoundingClientRect().top+scrollY-70,behavior:'smooth'})},true);
 ${noCopy ? `['copy','cut','contextmenu','dragstart'].forEach(function(t){document.addEventListener(t,function(e){e.preventDefault()},true)});
