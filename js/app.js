@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612161544';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612161546';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612161544';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612161544';
+} from './core.js?v=202612161546';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612161546';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -411,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612161544');
+const loadTeacher = () => import('./teacher.js?v=202612161546');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -1059,7 +1059,7 @@ function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
   return `
     <div class="panel-head">${badge} <strong>${esc(row.name)}</strong> <span class="muted">${esc(col)}: <b>${f(a.value)}${chart.unit === '%' ? '' : u}</b></span></div>
     ${t.name && chart.series.length > 1 ? `<div class="small muted" style="margin:-4px 0 6px">${esc(t.name)}</div>` : ''}
-    ${trend ? `<div class="degree-hint">${trend.tk === 'rise' ? '📈 Tăng' : trend.tk === 'fall' ? '📉 Giảm' : '➖ Gần như không đổi'} từ ${esc(trend.from)} đến ${esc(trend.to)}: <b>${f(row.values[0])} → ${f(row.values[row.values.length - 1])}</b> (${trend.d >= 0 ? '+' : '−'}${fmtCell(Math.abs(trend.d), chart)}${u}${t.extraCols?.length ? '' : `, ${trend.pct >= 0 ? '+' : '−'}${Math.abs(trend.pct).toFixed(1)}%`})</div>` : ''}
+    ${trend ? `<div class="degree-hint">${trend.tk === 'rise' ? '📈 Tăng' : trend.tk === 'fall' ? '📉 Giảm' : '➖ Gần như không đổi'} từ ${esc(trend.from)} đến ${esc(trend.to)}: <b>${f(row.values[0])} → ${f(row.values[row.values.length - 1])}</b> (${trend.d >= 0 ? '+' : '−'}${fmtCell(+Math.abs(trend.d).toFixed(2), chart)}${chart.unit === '%' ? ' điểm %' : u}${t.extraCols?.length ? '' : `, ${trend.pct >= 0 ? '+' : '−'}${Math.abs(trend.pct).toFixed(1)}%`})</div>` : ''}
     <div class="data-chips">
       ${a.otherCols.map((o) => `<span>${esc(o.name)}: <b>${f(o.value)}</b> (${diff(o.value, esc(col) + ' ')})</span>`).join('')}
       ${a.avg ? `<span>${esc(a.avg.name)}: <b>${f(a.avg.value)}</b> (${diff(a.avg.value)})</span>` : ''}
