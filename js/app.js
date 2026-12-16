@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612151617';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612161544';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612151617';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612151617';
+} from './core.js?v=202612161544';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612161544';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -411,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612151617');
+const loadTeacher = () => import('./teacher.js?v=202612161544');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -806,7 +806,7 @@ const KIND_LABELS = {
   peak: 'Đạt đỉnh', trough: 'Chạm đáy', fluctuate: 'Dao động', end: 'Điểm kết thúc', future: 'Số liệu dự đoán',
   degree: 'Mức độ thay đổi', time: 'Mốc thời gian', connector: 'Từ nối', phases: 'Hai giai đoạn & bước ngoặt',
   single: 'Mô tả 1 số liệu', compare: 'So sánh 2 số liệu', rank: 'Xếp hạng', similar: 'Tương đồng / bằng nhau',
-  multiply: 'Gấp nhiều lần', overtake: 'Vượt qua',
+  multiply: 'Gấp nhiều lần', overtake: 'Vượt qua', body1: 'Body 1', body2: 'Body 2',
 };
 const STATIC_CATS = ['Pie chart', 'Bar chart', 'Table', 'Mixed charts', 'Static'];
 const isPie = (c) => !!(c && c.type === 'pie');
@@ -1047,7 +1047,7 @@ function tablePanelHTML(chart, ti, ri, ci, tplByKind, kind) {
     const pct = v0 ? ((v1 - v0) / Math.abs(v0)) * 100 : 0;
     trend = { tk: Math.abs(pct) < 1 ? 'stable' : v1 > v0 ? 'rise' : 'fall', d: v1 - v0, pct, from: t.columns[0], to: t.columns[t.columns.length - 1] };
   }
-  const kinds = [...(trend ? [trend.tk] : []), 'single', 'rank', 'compare', 'similar'].filter((k) => tplByKind[k]);
+  const kinds = [...(trend ? [trend.tk] : []), 'single', 'rank', 'compare', 'similar', ...(trend ? ['body1', 'body2'] : [])].filter((k) => tplByKind[k]);
   const hasNear = a.nearCols.length || a.nearRows.length;
   const def = kind || (trend && tplByKind[trend.tk] ? trend.tk : hasNear ? 'similar' : (a.isTop || a.isBottom) ? 'rank' : 'compare');
   const cur = kinds.includes(def) ? def : kinds[0];
@@ -1656,7 +1656,10 @@ function guidedPartsHTML(defs, templates) {
   const byKey = {};
   templates.forEach((t) => { (byKey[tplPartKey(t)] ||= []).push(t); });
   return `<div class="g-parts">${defs.map((d, i) => {
-    const tl = byKey[d.key] || [];
+    let tl = byKey[d.key] || [];
+    // Body 1 / Body 2: đưa mẫu riêng của phần đó lên đầu, ẩn mẫu của phần kia
+    const bk = d.key === 'body' ? (/2/.test(d.label) ? 'body2' : 'body1') : '';
+    if (bk) tl = [...tl.filter((t) => t.kind === bk), ...tl.filter((t) => t.kind !== 'body1' && t.kind !== 'body2')];
     return `
       <div class="g-part" data-part="${d.key}">
         <div class="g-head"><strong>${d.label}</strong><span class="g-wc small muted"></span><span class="spacer"></span>
@@ -1775,7 +1778,7 @@ async function viewWrite(ctx) {
             ${chartSVG(p.chart, { interactive: true })}
             <div class="chart-help-chips">
               <span class="small muted">Mẫu câu:</span>
-              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'multiply', 'stable', ...(p.chart.series.length > 2 ? ['phases', 'peak', 'trough'] : []), 'rank', 'compare', 'overtake', 'similar'] : tableDyn ? ['intro', 'overview', 'rise', 'fall', 'stable', 'single', 'rank', 'compare', 'similar', 'degree', 'connector'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
+              ${(pieDyn ? ['intro', 'overview', 'rise', 'fall', 'multiply', 'stable', ...(p.chart.series.length > 2 ? ['phases', 'peak', 'trough'] : []), 'rank', 'compare', 'overtake', 'similar'] : tableDyn ? ['intro', 'overview', 'body1', 'body2', 'rise', 'fall', 'stable', 'single', 'rank', 'compare', 'similar', 'degree', 'connector'] : chartIsPie ? ['single', 'compare', 'rank', 'similar'] : ['intro', 'overview', 'rank', 'phases', 'fluctuate', 'degree', 'time', 'connector', ...(hasFuture ? ['future'] : [])]).filter((k) => tplByKind[k])
                 .map((k) => `<button type="button" class="chip-btn" data-kind="${k}">${KIND_LABELS[k]}</button>`).join('')}
             </div>
             <div class="chart-panel">${chartIsPie
