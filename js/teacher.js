@@ -2,16 +2,16 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612231631';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText } from './core.js?v=202612231631';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612231635';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText, parseTemplate, serializeTemplate, TPL_WORD_SPLIT } from './core.js?v=202612231635';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612231631';
+} from './feedback.js?v=202612231635';
 import {
-  $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, state, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
+  $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
   richClean, richNoColor, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
-} from './app.js?v=202612231631';
+} from './app.js?v=202612231635';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -868,21 +868,22 @@ export async function viewPrompts(ctx) {
 export async function viewPromptEdit(ctx) {
   const isNew = ctx.params[0] === 'new';
   let p = {
-    task_type: 'task2', category: '', title: '', prompt: '', image_url: '', time_limit_min: 40, min_words: 250,
+    task_type: 'task1', category: '', title: '', prompt: '', image_url: '', time_limit_min: 20, min_words: 150,
     hint_questions: '', hint_outline: '', hint_vocab: '', is_active: true, reading_links: [],
   };
   let model = '';
-  const [classes, openRows] = await Promise.all([
+  const pidQ = isNew ? -1 : Number(ctx.params[0]);
+  const [classes, openRows, samples] = await Promise.all([
     fetchAll(() => sb.from('classes').select('id, code, level').order('code')).catch(() => []),
-    isNew ? Promise.resolve([]) : fetchAll(() => sb.from('class_prompts').select('class_id, prompt_id').eq('prompt_id', Number(ctx.params[0]))).catch(() => []),
+    isNew ? Promise.resolve([]) : fetchAll(() => sb.from('class_prompts').select('class_id, prompt_id').eq('prompt_id', pidQ)).catch(() => []),
+    isNew ? Promise.resolve([]) : fetchAll(() => sb.from('teacher_samples').select('id, published').eq('prompt_id', pidQ)).catch(() => []),
   ]);
   if (!ctx.alive()) return;
   const openSet = new Set(openRows.map((r) => r.class_id));
   if (!isNew) {
-    const id = Number(ctx.params[0]);
     const [{ data, error }, { data: a }] = await Promise.all([
-      sb.from('prompts').select('*').eq('id', id).maybeSingle(),
-      sb.from('prompt_answers').select('model_answer').eq('prompt_id', id).maybeSingle(),
+      sb.from('prompts').select('*').eq('id', pidQ).maybeSingle(),
+      sb.from('prompt_answers').select('model_answer').eq('prompt_id', pidQ).maybeSingle(),
     ]);
     if (!ctx.alive()) return;
     if (error) throw error;
@@ -890,171 +891,341 @@ export async function viewPromptEdit(ctx) {
     p = data;
     model = a?.model_answer || '';
   }
-  const cats = {
-    task1: ['Line graph', 'Bar chart', 'Pie chart', 'Table', 'Mixed charts', 'Map', 'Process'],
-    task2: ['Opinion', 'Discussion', 'Advantages & Disadvantages', 'Problem & Solution', 'Two-part question'],
+  // ---- trạng thái của trang ----
+  const v = {
+    task: p.task_type, cat: p.category || '', active: !!p.is_active,
+    minutes: p.time_limit_min || 20, words: p.min_words ?? 150,
+    classes: new Set(openSet),
+    outline: String(p.hint_outline || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const mm = l.match(/^([^:]{1,48}):\s*(.*)$/);
+      return mm ? { label: mm[1].trim(), text: mm[2] } : { label: '', text: l };
+    }),
+    vocab: String(p.hint_vocab || '').split(/\s*[•·;\n]\s*/).map((x) => x.trim()).filter(Boolean),
+    reading: (Array.isArray(p.reading_links) ? p.reading_links : []).map((r) => ({ title: r.title || '', url: r.url || '' })),
   };
+  if (isNew && !v.outline.length) v.outline = [{ label: 'Mở bài', text: '' }, { label: 'Overview', text: '' }, { label: 'Thân bài 1', text: '' }, { label: 'Thân bài 2', text: '' }];
+  let dirty = false, pop = null;
+  const pubN = samples.filter((x) => x.published).length;
+
   $app.innerHTML = `
-    <div class="page-head"><div><h1>${isNew ? 'Thêm đề mới' : 'Sửa đề'}</h1></div>
-      <a class="btn ghost" href="#/t/prompts">← Danh sách đề</a></div>
-    <form class="card stack" id="pform">
-      <div class="grid cols-3">
-        <div class="field"><label>Loại</label><select name="task_type">
-          <option value="task1" ${p.task_type === 'task1' ? 'selected' : ''}>Task 1</option>
-          <option value="task2" ${p.task_type === 'task2' ? 'selected' : ''}>Task 2</option></select></div>
-        <div class="field"><label>Dạng bài</label><input type="text" name="category" list="cats" value="${esc(p.category)}">
-          <datalist id="cats"></datalist></div>
-        <div class="field"><label>Trạng thái</label><select name="is_active">
-          <option value="1" ${p.is_active ? 'selected' : ''}>Đang dùng</option><option value="0" ${!p.is_active ? 'selected' : ''}>Ẩn khỏi mọi lớp</option></select></div>
-      </div>
-      <div class="field"><label>Tiêu đề ngắn</label><input type="text" name="title" required value="${esc(p.title)}" placeholder="vd: Working from home"></div>
-      <div class="field"><label>Đề bài (đầy đủ)</label><textarea name="prompt" rows="6" required>${esc(p.prompt)}</textarea></div>
-      <div class="grid cols-2">
-        <div class="field"><label>Thời gian (phút)</label><input type="number" name="time_limit_min" min="1" value="${p.time_limit_min}"></div>
-        <div class="field"><label>Số từ tối thiểu</label><input type="number" name="min_words" min="0" value="${p.min_words}"></div>
-      </div>
-      <div class="field"><label>Ảnh đề (Task 1)</label>
-        <div class="row"><input type="text" name="image_url" value="${esc(p.image_url || '')}" placeholder="Link ảnh, hoặc tải ảnh lên →" style="flex:1">
-        <input type="file" id="img-file" accept="image/*" hidden><button type="button" class="btn ghost" id="img-btn">Tải ảnh lên</button></div>
-        <img id="img-prev" class="prompt-img" style="max-height:260px" ${p.image_url ? `src="${esc(p.image_url)}"` : 'hidden'}></div>
+    <div class="pe-top">
+      <a class="btn ghost small" href="#/t/prompts">← Danh sách đề</a>
+      <h1>${isNew ? 'Thêm đề mới' : 'Sửa đề'}</h1>
+      <button type="button" class="pe-switch" id="pe-active"></button>
+    </div>
+    <div class="pe">
+      <section class="pe-main">
+        <div class="card pe-card">
+          <div class="pe-row" id="pe-kind"></div>
+          <input id="pe-title" class="pe-title" value="${esc(p.title)}" placeholder="Tiêu đề ngắn, vd: Five types of vehicles in Australia" aria-label="Tiêu đề ngắn">
+          <textarea id="pe-prompt" class="pe-prompt" rows="4" placeholder="Dán đề bài đầy đủ vào đây…" aria-label="Đề bài">${esc(p.prompt)}</textarea>
+          <div class="pe-row">
+            <span class="pe-step" title="Thời gian làm bài">⏱ <button type="button" data-step="minutes" data-d="-5" aria-label="Bớt 5 phút">−</button><input id="pe-min" type="number" min="1" value="${v.minutes}" aria-label="Số phút"> phút<button type="button" data-step="minutes" data-d="5" aria-label="Thêm 5 phút">+</button></span>
+            <span class="pe-step" title="Số từ tối thiểu">✍️ tối thiểu <button type="button" data-step="words" data-d="-10" aria-label="Bớt 10 từ">−</button><input id="pe-words" type="number" min="0" value="${v.words}" aria-label="Số từ tối thiểu"> từ<button type="button" data-step="words" data-d="10" aria-label="Thêm 10 từ">+</button></span>
+          </div>
+        </div>
 
-      <details class="field" ${hasChart(p) ? 'open' : ''}>
-        <summary><strong>📈 Biểu đồ bấm được (Line graph / Pie chart)</strong> <span class="small muted">: học sinh bấm vào biểu đồ để xem mẫu câu</span></summary>
-        <p class="small muted" style="margin:8px 0"><b>Biểu đồ đường:</b> mỗi dòng một đường <code>Tên | màu | năm: giá trị, năm: giá trị, …</code> (màu có thể bỏ trống).<br>
-        <b>Bảng:</b> <code>Loại: table</code>, <code>Đơn vị: hours</code>, <code>Cột: Women, Men</code>; mỗi bảng bắt đầu bằng <code># Tên bảng</code>, rồi mỗi dòng <code>Greece | 39.9, 42.5</code>.<br>
-        <b>Biểu đồ cột theo năm (dynamic):</b> viết như biểu đồ đường và thêm dòng <code>Hiển thị: cột</code>.<br>
-        <b>Biểu đồ cột so sánh (static):</b> như bảng nhưng <code>Loại: bar</code>, thêm <code>Chiều: ngang</code> (hoặc <code>dọc</code>) và <code>Màu: Female #f5a000, Male #8fdab8</code>; mỗi dòng một nhóm <code>Marketing | 120, 80</code>.<br>
-        <b>Biểu đồ tròn:</b> thêm dòng <code>Loại: pie</code> và <code>Nhóm: 10–17 #1f3b6e, 18–34 #fbd23c, …</code>, rồi mỗi dòng một biểu đồ <code>Facebook | 14, 29, 30, 19, 8</code> (theo đúng thứ tự nhóm).<br>
-        Để trống cả ô nếu không dùng. Có biểu đồ thì học sinh thấy biểu đồ này thay cho ảnh.</p>
-        <textarea name="chart_text" id="chart-text" rows="6" style="font-family:monospace;font-size:.85rem" placeholder="Tiêu đề: Proportion of Population aged 65 years and over
-Đơn vị: %
-USA | #222222 | 1940: 9, 1960: 10, 1980: 15, 2000: 14
-Sweden | #2fae3a | 1940: 7, 1960: 9, 1980: 14, 1993: 13">${esc(formatChartText(p.chart))}</textarea>
-        <div id="chart-err" class="small" style="color:var(--danger);margin-top:4px"></div>
-        <div id="chart-prev" class="chart-box" style="margin-top:8px"></div>
-      </details>
+        <div class="card pe-card pe-img" id="pe-img">
+          <div class="pe-thumb" id="pe-thumb">${p.image_url ? `<img src="${esc(p.image_url)}" alt="Ảnh đề">` : '<span>Chưa có ảnh</span>'}</div>
+          <div class="pe-img-body">
+            <b>Ảnh đề</b>
+            <span class="small muted">Kéo ảnh vào khung này, dán ảnh (Ctrl+V), hoặc tải lên.</span>
+            <div class="pe-row">
+              <input type="file" id="img-file" accept="image/*" hidden>
+              <button type="button" class="btn-soft lift" id="img-btn">Tải ảnh lên</button>
+              ${p.image_url ? '<button type="button" class="btn-line" id="img-clear">Bỏ ảnh</button>' : ''}
+              <button type="button" class="btn-line lift" id="pe-chart-btn">${hasChart(p) ? '📈 Sửa số liệu biểu đồ' : '📈 Thêm biểu đồ bấm được'}</button>
+              ${hasChart(p) ? '<span class="pe-ok">Biểu đồ bấm được: có ✓</span>' : ''}
+            </div>
+            <input type="text" id="pe-imgurl" class="pe-url" value="${esc(p.image_url || '')}" placeholder="hoặc dán link ảnh" aria-label="Link ảnh">
+          </div>
+          <div class="pe-chart" id="pe-chart" ${hasChart(p) ? '' : 'hidden'}>
+            <details class="small muted"><summary>Cách nhập số liệu</summary>
+              <p><b>Biểu đồ đường:</b> mỗi dòng <code>Tên | màu | năm: giá trị, …</code> (màu bỏ trống được). <b>Cột theo năm:</b> như đường, thêm <code>Hiển thị: cột</code>.<br>
+              <b>Bảng:</b> <code>Loại: table</code> (theo năm: <code>Loại: table dynamic</code>), <code>Cột: 2010, 2012</code>, <code>Cột phụ: % change</code>; mỗi dòng <code>Motorcycles | 540000, 680000 | +30.8%</code>.<br>
+              <b>Cột so sánh:</b> <code>Loại: bar</code>, <code>Chiều: ngang</code>, <code>Màu: Female #f5a000, Male #8fdab8</code>. <b>Tròn:</b> <code>Loại: pie</code>, <code>Nhóm: A #hex, B #hex</code>, mỗi dòng một biểu đồ <code>1990 | 20, 30, 50</code>.</p></details>
+            <textarea id="chart-text" rows="7" class="pe-mono" placeholder="Để trống nếu không dùng">${esc(formatChartText(p.chart))}</textarea>
+            <div id="chart-err" class="small" style="color:var(--danger)"></div>
+            <div id="chart-prev" class="chart-box"></div>
+          </div>
+        </div>
 
-      <h3 style="margin-top:20px">Mở cho lớp</h3>
-      ${classes.length ? `<div class="class-checks">${classes.map((c) => `<label class="class-check"><input type="checkbox" name="open_class" value="${c.id}" ${openSet.has(c.id) ? 'checked' : ''}> <strong>${esc(c.code)}</strong> <span class="muted">${esc(c.level)}</span></label>`).join('')}</div>`
-        : '<p class="small muted">Chưa có lớp nào. Tạo lớp ở trang <a href="#/t/students">Lớp học</a>.</p>'}
+        <div class="card pe-card">
+          <div class="pe-h">Dàn ý gợi ý <span class="small muted">học sinh bấm “Gợi ý” mới thấy</span></div>
+          <div id="pe-outline" class="pe-outline"></div>
+          <div class="pe-row">
+            <button type="button" class="btn-soft lift" id="pe-addpart">+ Thêm phần</button>
+            <button type="button" class="btn-line lift" id="pe-addway">+ Thêm “Cách 2”</button>
+          </div>
+        </div>
+      </section>
 
-      <h3 style="margin-top:20px">📖 Bài đọc liên quan</h3>
-      <p class="small muted" style="margin-top:-4px">Link sang bài đọc (vd: ở reading lab của bạn) để học sinh đọc, lấy ý và từ vựng trước khi viết.</p>
-      <div id="reading-rows" class="stack"></div>
-      <button type="button" class="btn ghost small" id="add-reading" style="margin-top:8px">+ Thêm bài đọc</button>
-      <h3 style="margin-top:20px">Gợi ý cho học sinh (để trống nếu không dùng)</h3>
-      <div class="field"><label>Gợi ý 1 – Câu hỏi gợi mở</label><textarea name="hint_questions" rows="3">${esc(p.hint_questions)}</textarea></div>
-      <div class="field"><label>Gợi ý 2 – Dàn ý</label><textarea name="hint_outline" rows="4">${esc(p.hint_outline)}</textarea></div>
-      <div class="field"><label>Gợi ý 3 – Từ vựng</label><textarea name="hint_vocab" rows="2">${esc(p.hint_vocab)}</textarea></div>
-      <div class="field"><label>Bài mẫu (học sinh chỉ xem được sau khi nộp bài)</label><textarea name="model_answer" rows="10">${esc(model)}</textarea></div>
-      <div class="row" style="margin-top:12px">
-        <button class="btn" type="submit">Lưu đề</button>
-        ${!isNew ? '<span class="spacer"></span><button type="button" class="btn ghost small" id="pdel" style="color:var(--danger);border-color:var(--danger)">Xoá đề</button>' : ''}
-      </div>
-    </form>`;
+      <aside class="pe-side">
+        <div class="card pe-card">
+          <div class="pe-h">Mở cho lớp</div>
+          <div class="pe-row" id="pe-classes"></div>
+        </div>
+        <div class="card pe-card">
+          <div class="pe-h">Từ vựng</div>
+          <div class="ti-chips" id="pe-vocab"></div>
+          <input class="ti-wnew" id="pe-vnew" placeholder="Gõ từ rồi Enter…" aria-label="Thêm từ vựng">
+        </div>
+        ${isNew ? '' : `<a class="card pe-link lift" href="#/t/samples"><span class="pe-ico o">📄</span><span><b>${samples.length ? samples.length + ' bài mẫu' : 'Chưa có bài mẫu'}</b><small>${samples.length ? (pubN ? pubN + ' bài đang hiện cho học sinh' : 'đang ẩn với học sinh') : 'viết ở trang Bài mẫu'} · mở trang Bài mẫu →</small></span></a>`}
+        <details class="card pe-link pe-det" ${v.reading.length ? 'open' : ''}>
+          <summary><span class="pe-ico b">📖</span><span><b>Bài đọc liên quan</b><small id="pe-rcount">${v.reading.length ? v.reading.length + ' link' : 'chưa có · bấm để thêm link'}</small></span></summary>
+          <div id="pe-reading" class="stack" style="margin-top:10px"></div>
+          <button type="button" class="btn-line" id="add-reading" style="margin-top:8px">+ Thêm bài đọc</button>
+        </details>
+        ${model.trim() ? `<details class="card pe-link pe-det"><summary><span class="pe-ico o">🗂</span><span><b>Đáp án mẫu (bản cũ)</b><small>học sinh xem sau khi nộp</small></span></summary>
+          <textarea id="pe-model" rows="8" style="width:100%;margin-top:10px">${esc(model)}</textarea></details>` : ''}
+        ${isNew ? '' : '<button type="button" class="btn ghost small danger-line" id="pdel">Xoá đề</button>'}
+      </aside>
+    </div>
+    <div class="pe-bar"><span class="small muted" id="pe-state">${isNew ? 'Đề mới, chưa lưu' : 'Chưa có thay đổi'}</span>
+      <a class="btn ghost" href="#/t/prompts">Huỷ</a><button type="button" class="btn" id="pe-save">Lưu đề</button></div>`;
 
-  const form = document.getElementById('pform');
-  const setCats = () => {
-    document.getElementById('cats').innerHTML = cats[form.task_type.value].map((c) => `<option value="${c}">`).join('');
+  const $ = (id) => document.getElementById(id);
+  const touch = () => { dirty = true; $('pe-state').textContent = '● Có thay đổi chưa lưu'; };
+  const autosize = (el) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; };
+
+  const renderActive = () => {
+    const b = $('pe-active');
+    b.className = 'pe-switch' + (v.active ? ' on' : '');
+    b.innerHTML = `<i></i>${v.active ? 'Đang dùng' : 'Đang ẩn khỏi mọi lớp'}`;
   };
-  setCats();
-  const chartText = document.getElementById('chart-text');
-  const renderChartPrev = () => {
-    const err = document.getElementById('chart-err');
-    const prevBox = document.getElementById('chart-prev');
-    if (!chartText.value.trim()) { err.textContent = ''; prevBox.innerHTML = ''; return; }
-    try { prevBox.innerHTML = chartSVG(parseChartText(chartText.value)); err.textContent = ''; } catch (e2) { err.textContent = '⚠️ ' + e2.message; }
+  $('pe-active').addEventListener('click', () => { v.active = !v.active; renderActive(); touch(); });
+  renderActive();
+
+  const renderKind = () => {
+    const list = [...new Set([...PROMPT_CATS[v.task], ...(v.cat ? [v.cat] : [])])];
+    $('pe-kind').innerHTML = `
+      <span class="seg">${['task1', 'task2'].map((t) => `<button type="button" class="${v.task === t ? 'on' : ''}" data-task="${t}">${t === 'task1' ? 'Task 1' : 'Task 2'}</button>`).join('')}</span>
+      <span class="pe-sep"></span>
+      ${list.map((c) => `<button type="button" class="pill ${v.cat === c ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+      <button type="button" class="pill pill-dash" data-cat="__other">+ Dạng khác</button>`;
   };
-  chartText.addEventListener('input', renderChartPrev);
-  renderChartPrev();
-  const readingRows = document.getElementById('reading-rows');
-  const addReadingRow = (r = { title: '', url: '' }) => {
-    const div = document.createElement('div');
-    div.className = 'reading-row';
-    div.innerHTML = `<input type="text" class="r-title" placeholder="Tên bài đọc, vd: Remote work – pros & cons" value="${esc(r.title || '')}">
-      <input type="text" class="r-url" placeholder="https://…" value="${esc(r.url || '')}">
-      <button type="button" class="btn ghost small" title="Xoá">✕</button>`;
-    div.querySelector('button').addEventListener('click', () => div.remove());
-    readingRows.appendChild(div);
-  };
-  (Array.isArray(p.reading_links) ? p.reading_links : []).forEach(addReadingRow);
-  document.getElementById('add-reading').addEventListener('click', () => addReadingRow());
-  form.task_type.addEventListener('change', () => {
-    setCats();
-    if (form.task_type.value === 'task1') { form.time_limit_min.value = 20; form.min_words.value = 150; } else { form.time_limit_min.value = 40; form.min_words.value = 250; }
+  $('pe-kind').addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-task]');
+    if (t && t.dataset.task !== v.task) {
+      v.task = t.dataset.task; v.cat = '';
+      v.minutes = v.task === 'task1' ? 20 : 40; v.words = v.task === 'task1' ? 150 : 250;
+      $('pe-min').value = v.minutes; $('pe-words').value = v.words;
+      renderKind(); touch(); return;
+    }
+    const c = e.target.closest('[data-cat]'); if (!c) return;
+    if (c.dataset.cat === '__other') {
+      let name = '';
+      const ok = await modal({ title: 'Dạng bài khác', body: '<div class="field"><label>Tên dạng bài</label><input id="pe-ocat" placeholder="vd: Mixed charts"></div>',
+        actions: [{ label: 'Huỷ', value: false, cls: 'ghost' }, { label: 'Chọn', value: true }],
+        onMount: (w) => { const i = w.querySelector('#pe-ocat'); i.focus(); i.addEventListener('input', () => { name = i.value.trim(); }); } });
+      if (!ok || !name) return;
+      v.cat = name;
+    } else v.cat = v.cat === c.dataset.cat ? '' : c.dataset.cat;
+    renderKind(); touch();
   });
-  const prev = document.getElementById('img-prev');
-  form.image_url.addEventListener('change', () => {
-    if (form.image_url.value) { prev.src = form.image_url.value; prev.hidden = false; } else prev.hidden = true;
-  });
-  document.getElementById('img-btn').addEventListener('click', () => document.getElementById('img-file').click());
-  document.getElementById('img-file').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+  renderKind();
+
+  // phút / số từ
+  $app.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.step, inp = $(k === 'minutes' ? 'pe-min' : 'pe-words');
+    v[k] = Math.max(k === 'minutes' ? 1 : 0, (Number(inp.value) || 0) + Number(b.dataset.d));
+    inp.value = v[k]; touch();
+  }));
+  ['pe-min', 'pe-words', 'pe-title', 'pe-prompt', 'pe-imgurl'].forEach((id) => $(id).addEventListener('input', touch));
+  $('pe-min').addEventListener('input', (e) => { v.minutes = Number(e.target.value) || 1; });
+  $('pe-words').addEventListener('input', (e) => { v.words = Number(e.target.value) || 0; });
+  const pr = $('pe-prompt'); autosize(pr); pr.addEventListener('input', () => autosize(pr));
+
+  // ảnh đề: tải lên / kéo thả / dán
+  const setImg = (url) => {
+    $('pe-imgurl').value = url;
+    $('pe-thumb').innerHTML = url ? `<img src="${esc(url)}" alt="Ảnh đề">` : '<span>Chưa có ảnh</span>';
+    touch();
+  };
+  const uploadImg = async (file) => {
+    if (!file || !/^image\//.test(file.type)) return;
     if (file.size > 15 * 1024 * 1024) { toast('Ảnh tối đa 15 MB.', 'error'); return; }
     toast('Đang nén và tải ảnh…');
     const up = await compressImage(file);
-    const base = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const path = `${Date.now()}-${base}.${up.type === 'image/webp' ? 'webp' : (file.name.split('.').pop() || 'png')}`;
+    const base = (file.name || 'anh').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const path = `${Date.now()}-${base}.${up.type === 'image/webp' ? 'webp' : ((file.name || '').split('.').pop() || 'png')}`;
     const { error } = await sb.storage.from('prompt-images').upload(path, up, { contentType: up.type });
     if (error) { toast('Tải ảnh lỗi: ' + error.message, 'error', 6000); return; }
     const { data } = sb.storage.from('prompt-images').getPublicUrl(path);
-    form.image_url.value = data.publicUrl;
-    prev.src = data.publicUrl; prev.hidden = false;
+    setImg(data.publicUrl);
+    $('pe-img').classList.remove('pop'); void $('pe-img').offsetWidth; $('pe-img').classList.add('pop');
     toast('Đã tải ảnh', 'ok');
-  });
+  };
+  $('img-btn').addEventListener('click', () => $('img-file').click());
+  $('img-file').addEventListener('change', (e) => uploadImg(e.target.files[0]));
+  $('img-clear')?.addEventListener('click', () => setImg(''));
+  $('pe-imgurl').addEventListener('change', (e) => setImg(e.target.value.trim()));
+  const box = $('pe-img');
+  box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('drop'); });
+  box.addEventListener('dragleave', () => box.classList.remove('drop'));
+  box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('drop'); uploadImg(e.dataTransfer.files[0]); });
+  const onPaste = (e) => {
+    const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type));
+    if (f) { e.preventDefault(); uploadImg(f); }
+  };
+  document.addEventListener('paste', onPaste);
+  onCleanup(() => document.removeEventListener('paste', onPaste));
 
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = new FormData(form);
+  // biểu đồ
+  const chartText = $('chart-text');
+  const renderChartPrev = () => {
+    const err = $('chart-err'), prevBox = $('chart-prev');
+    if (!chartText.value.trim()) { err.textContent = ''; prevBox.innerHTML = ''; return; }
+    try { prevBox.innerHTML = chartSVG(parseChartText(chartText.value)); err.textContent = ''; } catch (e2) { err.textContent = '⚠️ ' + e2.message; }
+  };
+  chartText.addEventListener('input', () => { renderChartPrev(); touch(); });
+  $('pe-chart-btn').addEventListener('click', () => {
+    const c = $('pe-chart'); c.hidden = !c.hidden;
+    if (!c.hidden) { c.classList.add('pop'); renderChartPrev(); chartText.focus(); }
+  });
+  if (!$('pe-chart').hidden) renderChartPrev();
+
+  // dàn ý
+  const renderOutline = () => {
+    $('pe-outline').innerHTML = v.outline.map((o, i) => `
+      <div class="pe-orow ${pop === i ? 'pop' : ''}">
+        <input class="pe-olabel" data-i="${i}" data-f="label" value="${esc(o.label)}" placeholder="Tên phần" aria-label="Tên phần">
+        <textarea rows="1" data-i="${i}" data-f="text" placeholder="Ý chính…" aria-label="Nội dung phần">${esc(o.text)}</textarea>
+        <button type="button" class="ti-x" data-del="${i}" aria-label="Xoá phần này">×</button>
+      </div>`).join('') || '<p class="small muted">Chưa có dàn ý. Bấm “+ Thêm phần”.</p>';
+    $('pe-outline').querySelectorAll('textarea').forEach(autosize);
+    if (pop !== null) $('pe-outline').querySelector(`.pop input`)?.select();
+    pop = null;
+  };
+  $('pe-outline').addEventListener('input', (e) => {
+    const d = e.target.dataset; if (d.f == null) return;
+    v.outline[+d.i][d.f] = e.target.value;
+    if (e.target.tagName === 'TEXTAREA') autosize(e.target);
+    touch();
+  });
+  $('pe-outline').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-del]'); if (!b) return;
+    v.outline.splice(+b.dataset.del, 1); renderOutline(); touch();
+  });
+  $('pe-addpart').addEventListener('click', () => { v.outline.push({ label: 'Phần mới', text: '' }); pop = v.outline.length - 1; renderOutline(); touch(); });
+  $('pe-addway').addEventListener('click', () => {
+    v.outline.push({ label: 'CÁCH 2', text: '' }, { label: 'Thân bài 1', text: '' }, { label: 'Thân bài 2', text: '' });
+    pop = v.outline.length - 3; renderOutline(); touch();
+  });
+  renderOutline();
+
+  // lớp
+  const renderClasses = () => {
+    $('pe-classes').innerHTML = classes.length ? classes.map((c) => `<button type="button" class="pill ${v.classes.has(c.id) ? 'on' : ''}" data-c="${c.id}" title="${esc(c.level || '')}">${v.classes.has(c.id) ? '✓ ' : ''}${esc(c.code)}</button>`).join('')
+      : '<span class="small muted">Chưa có lớp. Tạo lớp ở trang <a href="#/t/students">Lớp học</a>.</span>';
+  };
+  $('pe-classes').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-c]'); if (!b) return;
+    const c = Number(b.dataset.c);
+    if (v.classes.has(c)) v.classes.delete(c); else v.classes.add(c);
+    renderClasses(); touch();
+  });
+  renderClasses();
+
+  // từ vựng
+  const renderVocab = (popLast) => {
+    $('pe-vocab').innerHTML = v.vocab.map((w, i) => `<span class="ti-chip ${popLast && i >= v.vocab.length - popLast ? 'pop' : ''}">${esc(w)}<button type="button" data-vdel="${i}" aria-label="Xoá từ">×</button></span>`).join('');
+  };
+  $('pe-vocab').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-vdel]'); if (!b) return;
+    v.vocab.splice(+b.dataset.vdel, 1); renderVocab(); touch();
+  });
+  const addVocab = (txt) => {
+    const add = txt.split(/\s*[•·;,\n]\s*/).map((x) => x.trim()).filter(Boolean);
+    if (!add.length) return;
+    v.vocab.push(...add); renderVocab(add.length); touch();
+  };
+  $('pe-vnew').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); addVocab(e.target.value); e.target.value = ''; }
+  });
+  $('pe-vnew').addEventListener('paste', (e) => {
+    const t = e.clipboardData?.getData('text') || '';
+    if (/[•·;,\n]/.test(t)) { e.preventDefault(); addVocab(t); }
+  });
+  renderVocab();
+
+  // bài đọc liên quan
+  const rWrap = $('pe-reading');
+  const addReadingRow = (r = { title: '', url: '' }) => {
+    const div = document.createElement('div');
+    div.className = 'reading-row';
+    div.innerHTML = `<input type="text" class="r-title" placeholder="Tên bài đọc" value="${esc(r.title || '')}">
+      <input type="text" class="r-url" placeholder="https://…" value="${esc(r.url || '')}">
+      <button type="button" class="ti-x" aria-label="Xoá bài đọc">×</button>`;
+    div.querySelector('button').addEventListener('click', () => { div.remove(); touch(); });
+    div.addEventListener('input', touch);
+    rWrap.appendChild(div);
+  };
+  v.reading.forEach(addReadingRow);
+  $('add-reading').addEventListener('click', () => { addReadingRow(); rWrap.lastElementChild.querySelector('input').focus(); });
+  $('pe-model')?.addEventListener('input', touch);
+
+  // lưu
+  const save = async () => {
+    const btn = $('pe-save');
+    const title = $('pe-title').value.trim(), promptTxt = $('pe-prompt').value.trim();
+    if (!title) { toast('Hãy nhập tiêu đề ngắn.', 'warn'); $('pe-title').focus(); return; }
+    if (!promptTxt) { toast('Hãy nhập đề bài.', 'warn'); $('pe-prompt').focus(); return; }
     let chart = null;
-    if (String(f.get('chart_text') || '').trim()) {
-      try { chart = parseChartText(f.get('chart_text')); } catch (e3) { toast('Dữ liệu biểu đồ chưa đúng: ' + e3.message, 'error', 8000); return; }
+    if (chartText.value.trim()) {
+      try { chart = parseChartText(chartText.value); } catch (e3) { toast('Số liệu biểu đồ chưa đúng: ' + e3.message, 'error', 8000); $('pe-chart').hidden = false; return; }
     }
     const row = {
-      chart,
-      task_type: f.get('task_type'), category: String(f.get('category')).trim(), title: String(f.get('title')).trim(),
-      prompt: String(f.get('prompt')).trim(), image_url: String(f.get('image_url')).trim() || null,
-      time_limit_min: Number(f.get('time_limit_min')) || 40, min_words: Number(f.get('min_words')) || 0,
-      hint_questions: f.get('hint_questions'), hint_outline: f.get('hint_outline'), hint_vocab: f.get('hint_vocab'),
-      is_active: f.get('is_active') === '1',
-      reading_links: [...readingRows.querySelectorAll('.reading-row')].map((r) => ({
-        title: r.querySelector('.r-title').value.trim(),
-        url: r.querySelector('.r-url').value.trim(),
+      chart, task_type: v.task, category: v.cat, title, prompt: promptTxt,
+      image_url: $('pe-imgurl').value.trim() || null,
+      time_limit_min: Number($('pe-min').value) || 20, min_words: Number($('pe-words').value) || 0,
+      hint_outline: v.outline.filter((o) => o.text.trim() || /^c[áa]ch\b/i.test(o.label.trim()))
+        .map((o) => (o.label.trim() ? `${o.label.trim()}:${o.text.trim() ? ' ' + o.text.trim() : ''}` : o.text.trim())).join('\n'),
+      hint_vocab: v.vocab.join(' • '),
+      is_active: v.active,
+      reading_links: [...rWrap.querySelectorAll('.reading-row')].map((r) => ({
+        title: r.querySelector('.r-title').value.trim(), url: r.querySelector('.r-url').value.trim(),
       })).filter((r) => r.url).map((r) => ({ ...r, url: /^https?:\/\//i.test(r.url) ? r.url : 'https://' + r.url })),
     };
+    btn.disabled = true;
     let pid = p.id;
-    if (isNew) {
-      const { data, error } = await sb.from('prompts').insert(row).select('id').single();
-      if (error) { toast(dbHint(error), 'error', 9000); return; }
-      pid = data.id;
-    } else {
-      const { error } = await sb.from('prompts').update(row).eq('id', pid);
-      if (error) { toast(dbHint(error), 'error', 9000); return; }
+    const res = isNew ? await sb.from('prompts').insert(row).select('id').single() : await sb.from('prompts').update(row).eq('id', pid);
+    if (res.error) { btn.disabled = false; toast(dbHint(res.error), 'error', 9000); return; }
+    if (isNew) pid = res.data.id;
+    if ($('pe-model')) {
+      const { error: e2 } = await sb.from('prompt_answers').upsert({ prompt_id: pid, model_answer: $('pe-model').value });
+      if (e2) toast('Lưu đáp án mẫu lỗi: ' + e2.message, 'error');
     }
-    const { error: e2 } = await sb.from('prompt_answers').upsert({ prompt_id: pid, model_answer: f.get('model_answer') });
-    if (e2) { toast('Lưu bài mẫu lỗi: ' + e2.message, 'error'); return; }
-    // Đồng bộ "Mở cho lớp"
-    const want = new Set(f.getAll('open_class').map(Number));
-    const toAdd = [...want].filter((c) => !openSet.has(c));
-    const toDel = [...openSet].filter((c) => !want.has(c));
+    const toAdd = [...v.classes].filter((c) => !openSet.has(c));
+    const toDel = [...openSet].filter((c) => !v.classes.has(c));
     for (const c of toAdd) {
       const { error: e3 } = await sb.from('class_prompts').insert({ class_id: c, prompt_id: pid });
-      if (e3 && !/duplicate/i.test(e3.message)) { toast('Lỗi mở đề cho lớp: ' + e3.message, 'error', 7000); return; }
+      if (e3 && !/duplicate/i.test(e3.message)) { btn.disabled = false; toast('Lỗi mở đề cho lớp: ' + e3.message, 'error', 7000); return; }
     }
     for (const c of toDel) await sb.from('class_prompts').delete().eq('class_id', c).eq('prompt_id', pid);
+    dirty = false;
+    btn.disabled = false;
+    btn.classList.remove('sparkle'); void btn.offsetWidth; btn.classList.add('sparkle');
+    btn.textContent = 'Đã lưu ✓';
     toast('Đã lưu đề', 'ok');
-    location.hash = '#/t/prompts';
-  });
-  const del = document.getElementById('pdel');
-  if (del) del.addEventListener('click', async () => {
-    const yes = await confirmBox('Xoá đề này?', '<p>⚠️ <strong>Mọi bài làm của học sinh cho đề này cũng sẽ bị xoá vĩnh viễn.</strong> Nếu chỉ muốn ngừng dùng đề, hãy chọn "Hiện cho học sinh: Không".</p>', 'Xoá vĩnh viễn', 'danger');
+    setTimeout(() => { if (ctx.alive()) location.hash = isNew ? `#/t/prompt/${pid}` : '#/t/prompts'; }, 700);
+  };
+  $('pe-save').addEventListener('click', save);
+  const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } };
+  const onUnload = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('beforeunload', onUnload);
+  onCleanup(() => { document.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', onUnload); });
+
+  $('pdel')?.addEventListener('click', async () => {
+    const yes = await confirmBox('Xoá đề này?', '<p>⚠️ <strong>Mọi bài làm của học sinh cho đề này cũng sẽ bị xoá vĩnh viễn.</strong> Nếu chỉ muốn ngừng dùng đề, hãy bấm công tắc “Đang dùng” để ẩn đề.</p>', 'Xoá vĩnh viễn', 'danger');
     if (!yes) return;
     const { error } = await sb.from('prompts').delete().eq('id', p.id);
     if (error) { toast('Lỗi: ' + error.message, 'error'); return; }
-    toast('Đã xoá đề', 'ok');
+    dirty = false; toast('Đã xoá đề', 'ok');
     location.hash = '#/t/prompts';
   });
+  if (isNew) $('pe-title').focus();
 }
 
 // =====================================================================
@@ -1670,141 +1841,268 @@ const PROMPT_CATS = {
 };
 
 export async function viewTemplates(ctx) {
-  const isT = state.profile.role === 'teacher';
-  const task = ctx.query.get('task') === 'task1' ? 'task1' : 'task2';
-  const cat = ctx.query.get('cat') || '';
+  const task = ctx.query.get('task') === 'task2' ? 'task2' : 'task1';
+  const wantId = Number(ctx.query.get('id')) || 0;
+  const wantNew = ctx.query.get('new') === '1';
   const [{ data, error }, tplClasses, tplOpen] = await Promise.all([
     sb.from('sentence_templates').select('*').order('sort_order').order('id'),
-    isT ? fetchAll(() => sb.from('classes').select('id, code').order('code')).catch(() => []) : Promise.resolve([]),
-    isT ? fetchAll(() => sb.from('class_templates').select('class_id, template_id')).catch(() => []) : Promise.resolve([]),
+    fetchAll(() => sb.from('classes').select('id, code').order('code')).catch(() => []),
+    fetchAll(() => sb.from('class_templates').select('class_id, template_id')).catch(() => []),
   ]);
   if (!ctx.alive()) return;
   if (error) { renderError(dbHint(error)); return; }
-  const codeOfCls = Object.fromEntries(tplClasses.map((c) => [c.id, c.code]));
-  const openFor = (tid) => tplOpen.filter((r) => r.template_id === tid).map((r) => codeOfCls[r.class_id]).filter(Boolean).sort();
   const all = (data || []).filter((t) => t.task_type === task);
-  const cats = [...new Set([...PROMPT_CATS[task], ...all.map((t) => t.category).filter(Boolean)])]
-    .filter((c) => all.some((t) => t.category === c) || isT);
-  const shown = all.filter((t) => !cat || !t.category || t.category === cat);
-  const general = shown.filter((t) => !t.category);
-  const specific = shown.filter((t) => t.category);
-  const link = (q) => '#/templates?' + new URLSearchParams(q).toString();
+  const link = (q) => '#/templates?' + new URLSearchParams({ task, ...q }).toString();
+  const openOf = (tid) => new Set(tplOpen.filter((r) => r.template_id === tid).map((r) => r.class_id));
+  const catOrder = [...PROMPT_CATS[task], ...new Set(all.map((t) => t.category).filter((c) => c && !PROMPT_CATS[task].includes(c)))];
+  const groupsSide = [...catOrder.map((c) => [c, all.filter((t) => t.category === c)]), ['', all.filter((t) => !t.category)]].filter(([, l]) => l.length);
+  const CAT_COLORS = ['#5B8DEF', '#B07CE8', '#FF9F6E', '#3FB8A1', '#E8749B', '#E0B23C', '#6C9A3B'];
 
-  const sectionHTML = (t) => `
-    <div class="tpl-section">
-      <div class="row between">
-        <div class="tpl-head">${esc(t.section)} ${t.category ? `<span class="badge">${esc(t.category)}</span>` : ''}${t.kind ? ` <span class="badge kind-badge" title="Hiện khi học sinh bấm vào biểu đồ / nút gợi ý">📈 ${esc(KIND_LABELS[t.kind] || t.kind)}</span>` : ''}
-          ${isT ? (openFor(t.id).length ? openFor(t.id).map((c) => ` <span class="badge graded">${esc(c)}</span>`).join('') : ' <span class="small muted">· chưa mở cho lớp nào</span>') : ''}</div>
-        ${isT ? `<div class="row" style="gap:4px"><button class="btn ghost small" data-edit="${t.id}">Sửa</button>
-          <button class="btn ghost small" data-del="${t.id}" style="color:var(--danger);border-color:var(--danger)">Xoá</button></div>` : ''}
-      </div>
-      <div class="tpl-lines">${templateLinesHTML(t.content)}</div>
-    </div>`;
+  // ---- mục đang sửa ----
+  const src = wantNew ? null : (all.find((t) => t.id === wantId) || (wantId ? null : all[0]));
+  const m = src
+    ? { id: src.id, task_type: src.task_type, category: src.category || '', section: src.section || '', kind: src.kind || '', sort_order: src.sort_order ?? 100, groups: parseTemplate(src.content), classes: openOf(src.id) }
+    : { id: null, task_type: task, category: ctx.query.get('cat') || '', section: '', kind: '', sort_order: 100, groups: [{ title: '', items: [{ t: 'row', s: '', ex: [] }] }], classes: new Set() };
+  const editing = !!(src || wantNew);
+  let dirty = false, pop = null, bulkFor = -1;
 
   $app.innerHTML = `
-    <div class="page-head"><div><h1>📐 Mẫu câu</h1>
-      <p class="muted">Kho mẫu câu của bạn. Học sinh <b>không thấy trang này</b>: mẫu câu chỉ hiện khi các em làm bài, và chỉ những mục bạn đã mở ở <a href="#/t/students?tab=templates">Lớp học → Mẫu câu</a>.</p></div>
-      ${isT ? '<button class="btn" id="tpl-new">+ Thêm mục mẫu câu</button>' : ''}</div>
-    <div class="tabs">
-      <a class="btn small ${task === 'task2' ? '' : 'ghost'}" href="${link({ task: 'task2' })}">Task 2</a>
-      <a class="btn small ${task === 'task1' ? '' : 'ghost'}" href="${link({ task: 'task1' })}">Task 1</a>
-    </div>
-    <div class="tabs">
-      <button class="${!cat ? 'active' : ''}" data-cat="">Tất cả</button>
-      ${cats.map((c) => `<button class="${cat === c ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
-    </div>
-    ${general.length ? `<div class="card"><h2>Dùng cho mọi dạng ${task === 'task1' ? 'Task 1' : 'Task 2'}</h2>${general.map(sectionHTML).join('')}</div>` : ''}
-    ${specific.length ? `<div class="card"><h2>${cat ? `Riêng cho dạng ${esc(cat)}` : 'Theo từng dạng bài'}</h2>${specific.map(sectionHTML).join('')}</div>` : ''}
-    ${!shown.length ? `<div class="card empty">Chưa có mẫu câu nào${isT ? '. Bấm "+ Thêm mục mẫu câu" để thêm.' : '.'}</div>` : ''}`;
+    <div class="tpl2">
+      <aside class="tpl2-side">
+        <h1>📐 Mẫu câu</h1>
+        <div class="seg"><a class="${task === 'task1' ? 'on' : ''}" href="#/templates?task=task1">Task 1</a><a class="${task === 'task2' ? 'on' : ''}" href="#/templates?task=task2">Task 2</a></div>
+        ${groupsSide.map(([c, list], gi) => `
+          <section class="tpl2-cat">
+            <div class="tpl2-cat-h"><i style="background:${c ? CAT_COLORS[gi % CAT_COLORS.length] : '#9AB3A6'}"></i>${esc(c || 'Mọi dạng bài')}<span>${list.length} mục</span></div>
+            ${list.map((t) => `<button type="button" class="tpl2-item ${m.id === t.id ? 'on' : ''}" data-pick="${t.id}">
+              <span>${esc(t.section || '(chưa đặt tên)')}</span>${openOf(t.id).size ? '<b class="dot" title="Đã mở cho lớp"></b>' : ''}</button>`).join('')}
+          </section>`).join('')}
+        <button type="button" class="tpl2-new lift" id="tpl-new">+ Mục mẫu câu mới</button>
+        <p class="small muted">Học sinh không thấy trang này. Mẫu câu chỉ hiện khi các em làm bài, và chỉ ở lớp được mở.</p>
+      </aside>
+      <section class="tpl2-main" id="tpl-main"></section>
+      <aside class="tpl2-prev" id="tpl-aside"></aside>
+    </div>`;
 
-  $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
-    location.hash = link(b.dataset.cat ? { task, cat: b.dataset.cat } : { task });
-  }));
-  if (!isT) return;
-
-  const form = async (init) => {
-    const v = { task_type: task, category: cat, section: '', content: '', sort_order: 100, kind: '', ...init };
-    const ok = await modal({
-      title: init.id ? 'Sửa mục mẫu câu' : 'Thêm mục mẫu câu',
-      wide: true,
-      body: `
-        <div class="grid cols-3">
-          <div class="field"><label>Task</label><select id="t-task">
-            <option value="task2" ${v.task_type === 'task2' ? 'selected' : ''}>Task 2</option>
-            <option value="task1" ${v.task_type === 'task1' ? 'selected' : ''}>Task 1</option></select></div>
-          <div class="field"><label>Dạng bài</label><select id="t-cat"></select></div>
-          <div class="field"><label>Thứ tự (số nhỏ hiện trước)</label><input type="number" id="t-order" value="${Number(v.sort_order) || 0}"></div>
-        </div>
-        <div class="grid cols-2">
-          <div class="field"><label>Tên mục</label><input type="text" id="t-section" value="${esc(v.section)}" placeholder="vd: Mở bài, Câu chủ đề, Đưa ví dụ, Kết bài…"></div>
-          <div class="field"><label>Loại (cho biểu đồ bấm được)</label><select id="t-kind">
-            <option value="">Không (mẫu câu thường)</option>
-            ${Object.entries(KIND_LABELS).map(([k, l]) => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${l}</option>`).join('')}
-          </select><div class="hint">Vd chọn "Tăng" thì mẫu này hiện khi học sinh bấm vào đoạn đang tăng.</div></div>
-        </div>
-        ${tplClasses.length ? `<div class="field"><label>Mở cho lớp</label><div class="class-checks">${tplClasses.map((c) => `<label class="class-check"><input type="checkbox" class="t-cls" value="${c.id}" ${init.id && tplOpen.some((r) => r.template_id === init.id && r.class_id === c.id) ? 'checked' : ''}> <strong>${esc(c.code)}</strong></label>`).join('')}</div></div>` : ''}
-        <div class="field"><label>Mẫu câu (mỗi dòng một câu)</label>
-          <textarea id="t-content" rows="9" placeholder="It is often argued that [viết lại ý của đề].&#10;Nowadays, [chủ đề] is…">${esc(v.content)}</textarea>
-          <div class="hint">Phần cần tự điền đặt trong ngoặc vuông, vd <code>[lý do]</code>, sẽ được tô màu. Đầu dòng có thể dùng:
-            <code>## Tiêu đề</code> · <code>### Cấu trúc 1: …</code> (nhãn) · <code>&gt; ghi chú</code> · <code>VD: câu ví dụ</code> · <code>TỪ: từ 1, từ 2</code> (thẻ từ) · <code>MẸO: lưu ý</code>. Dòng còn lại là cấu trúc (in đậm). Số (X, Y, Z, 50, 40%) tự tô đỏ, năm ([year], 2010) tự tô xanh lá.</div></div>`,
-      actions: [{ label: 'Huỷ', value: false, cls: 'ghost' }, { label: 'Lưu', value: true }],
-      onMount: (root) => {
-        const taskSel = root.querySelector('#t-task');
-        const catSel = root.querySelector('#t-cat');
-        const fill = () => {
-          const list = PROMPT_CATS[taskSel.value];
-          catSel.innerHTML = `<option value="">Mọi dạng</option>` + list.map((c) => `<option ${c === v.category ? 'selected' : ''}>${esc(c)}</option>`).join('');
-        };
-        fill();
-        taskSel.addEventListener('change', fill);
-        const sync = () => {
-          v.task_type = taskSel.value; v.category = catSel.value;
-          v.sort_order = Number(root.querySelector('#t-order').value) || 0;
-          v.section = root.querySelector('#t-section').value.trim();
-          v.kind = root.querySelector('#t-kind').value;
-          v.classes = [...root.querySelectorAll('.t-cls:checked')].map((x) => Number(x.value));
-          v.content = root.querySelector('#t-content').value;
-        };
-        root.addEventListener('input', sync);
-        root.addEventListener('change', sync);
-        sync();
-      },
-    });
-    if (!ok) return;
-    if (!v.section) { toast('Hãy nhập tên mục.', 'warn'); return; }
-    const row = { task_type: v.task_type, category: v.category, section: v.section, content: v.content, sort_order: v.sort_order, kind: v.kind };
-    let tid = init.id;
-    if (init.id) {
-      const { error: err } = await sb.from('sentence_templates').update(row).eq('id', init.id);
-      if (err) { toast(dbHint(err), 'error', 8000); return; }
-    } else {
-      const { data: ins, error: err } = await sb.from('sentence_templates').insert(row).select('id').single();
-      if (err) { toast(dbHint(err), 'error', 8000); return; }
-      tid = ins.id;
-    }
-    if (tplClasses.length && v.classes) {
-      const before = new Set(tplOpen.filter((r) => r.template_id === tid).map((r) => r.class_id));
-      const want = new Set(v.classes);
-      const add = [...want].filter((c) => !before.has(c)).map((c) => ({ class_id: c, template_id: tid }));
-      const del = [...before].filter((c) => !want.has(c));
-      if (add.length) { const { error: e1 } = await sb.from('class_templates').insert(add); if (e1) toast(dbHint(e1), 'error', 8000); }
-      if (del.length) await sb.from('class_templates').delete().eq('template_id', tid).in('class_id', del);
-    }
-    toast('Đã lưu', 'ok');
-    location.hash = link(v.category ? { task: v.task_type, cat: v.category } : { task: v.task_type });
-    route();
+  const main = document.getElementById('tpl-main');
+  const aside = document.getElementById('tpl-aside');
+  const go = async (q) => {
+    if (dirty && !await confirmBox('Bỏ thay đổi chưa lưu?', '<p>Mục này có thay đổi chưa lưu.</p>', 'Bỏ thay đổi', 'danger')) return;
+    dirty = false;
+    location.hash = link(q);
   };
-  document.getElementById('tpl-new').addEventListener('click', () => form({}));
-  $app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => form(all.find((t) => t.id === Number(b.dataset.edit)))));
-  $app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
-    const t = all.find((x) => x.id === Number(b.dataset.del));
-    const yes = await confirmBox('Xoá mục này?', `<p>Xoá mục <strong>${esc(t.section)}</strong>?</p>`, 'Xoá', 'danger');
-    if (!yes) return;
-    const { error: err } = await sb.from('sentence_templates').delete().eq('id', t.id);
+  $app.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => go({ id: b.dataset.pick })));
+  document.getElementById('tpl-new').addEventListener('click', () => go({ new: '1', ...(m.category ? { cat: m.category } : {}) }));
+  if (!editing) {
+    main.innerHTML = '<div class="card empty">Chưa có mục mẫu câu nào cho ' + (task === 'task1' ? 'Task 1' : 'Task 2') + '. Bấm “+ Mục mẫu câu mới”.</div>';
+    return;
+  }
+
+  const autosize = (el) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; };
+  const ta = (cls, val, attrs, ph) => `<textarea rows="1" class="${cls}" ${attrs} placeholder="${esc(ph)}">${esc(val)}</textarea>`;
+  const itemHTML = (it, gi, ii) => {
+    const at = `data-g="${gi}" data-i="${ii}"`;
+    const key = `${gi}:${ii}`;
+    const tools = `<div class="ti-tools">${ii > 0 ? `<button type="button" title="Đưa lên" aria-label="Đưa lên" data-act="up" ${at}>↑</button>` : ''}<button type="button" title="Xoá" aria-label="Xoá" data-act="del" ${at}>×</button></div>`;
+    const cls = `ti ti-${it.t}${pop === key ? ' pop' : ''}`;
+    if (it.t === 'row') return `<div class="${cls}">
+        <div class="ti-body">${ta('ti-s', it.s, `${at} data-f="s"`, 'Câu mẫu: chỗ học sinh tự điền đặt trong [ngoặc vuông]')}
+          ${it.ex.map((x, k) => `<div class="ti-ex"><span class="vd">VD</span>${ta('', x, `${at} data-f="ex" data-k="${k}"`, 'Câu ví dụ')}<button type="button" class="ti-x" aria-label="Xoá ví dụ" data-act="delex" data-k="${k}" ${at}>×</button></div>`).join('')}
+          <button type="button" class="ti-add-ex" data-act="addex" ${at}>+ Ví dụ</button></div>${tools}</div>`;
+    if (it.t === 'words') return `<div class="${cls}"><div class="ti-body"><span class="ti-tag w">Cụm từ</span><div class="ti-chips">
+        ${it.list.map((w, k) => `<span class="ti-chip">${esc(w)}<button type="button" aria-label="Xoá cụm" data-act="delw" data-k="${k}" ${at}>×</button></span>`).join('')}
+        <input class="ti-wnew" ${at} data-f="wnew" placeholder="Gõ cụm từ rồi Enter…"></div></div>${tools}</div>`;
+    const tag = { label: ['Nhãn', 'l'], note: ['Ghi chú', 'n'], tip: ['💡 Mẹo', 't'], ex: ['VD', 'e'] }[it.t];
+    return `<div class="${cls}"><div class="ti-body ti-inline"><span class="ti-tag ${tag[1]}">${tag[0]}</span>${ta('', it.text, `${at} data-f="text"`, tag[0])}</div>${tools}</div>`;
+  };
+  const kinds = [['', 'Không'], ...Object.entries(KIND_LABELS)];
+  const MAIN_KINDS = ['', 'intro', 'overview', 'body1', 'body2', 'rise', 'fall', 'stable', 'compare', 'rank'];
+  const cats = [...new Set(['', ...PROMPT_CATS[m.task_type], ...catOrder, m.category])];
+  const renderMain = () => {
+    main.innerHTML = `
+      <div class="card tpl2-head">
+        <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+          <select id="tm-cat" class="pill-select" aria-label="Dạng bài">${cats.map((c) => `<option value="${esc(c)}" ${c === m.category ? 'selected' : ''}>${esc(c || 'Mọi dạng bài')}</option>`).join('')}</select>
+          <input id="tm-sec" class="tpl2-title" value="${esc(m.section)}" placeholder="Tên mục, vd: Overview" aria-label="Tên mục">
+        </div>
+        <div class="tpl2-pills"><span class="lbl">Mở cho lớp</span>
+          ${tplClasses.length ? tplClasses.map((c) => `<button type="button" class="pill ${m.classes.has(c.id) ? 'on' : ''}" data-act="cls" data-c="${c.id}">${m.classes.has(c.id) ? '✓ ' : ''}${esc(c.code)}</button>`).join('') : '<span class="small muted">Chưa có lớp</span>'}</div>
+        <div class="tpl2-pills"><span class="lbl">Hiện khi học sinh bấm</span>
+          ${kinds.filter(([k]) => MAIN_KINDS.includes(k) || k === m.kind).map(([k, l]) => `<button type="button" class="pill ${m.kind === k ? 'on' : ''}" data-act="kind" data-k="${k}">${esc(l)}</button>`).join('')}
+          <select id="tm-kind" class="pill-more" aria-label="Loại khác"><option value="">Loại khác…</option>${kinds.filter(([k]) => !MAIN_KINDS.includes(k)).map(([k, l]) => `<option value="${k}" ${m.kind === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+        <details class="tpl2-more"><summary>Tuỳ chọn khác</summary>
+          <div class="row" style="gap:12px;flex-wrap:wrap;margin-top:8px">
+            <label class="small">Task <select id="tm-task"><option value="task1" ${m.task_type === 'task1' ? 'selected' : ''}>Task 1</option><option value="task2" ${m.task_type === 'task2' ? 'selected' : ''}>Task 2</option></select></label>
+            <label class="small">Thứ tự (số nhỏ hiện trước) <input id="tm-order" type="number" value="${Number(m.sort_order) || 0}" style="width:90px"></label>
+          </div></details>
+      </div>
+      ${m.groups.map((g, gi) => `
+        <div class="card tpl2-group ${pop === 'g' + gi ? 'pop' : ''}">
+          <div class="tg-head"><span class="tg-no">${gi + 1}</span>
+            <input class="tg-title" data-g="${gi}" data-f="gtitle" value="${esc(g.title)}" placeholder="${gi === 0 ? 'Phần mở đầu (không tiêu đề)' : 'Tên nhóm, vd: Cao nhất / thấp nhất'}" aria-label="Tên nhóm">
+            <span class="small muted">${g.items.filter((x) => x.t === 'row').length} câu</span>
+            ${gi > 0 ? `<button type="button" class="ti-x" title="Đưa nhóm lên" aria-label="Đưa nhóm lên" data-act="gup" data-g="${gi}">↑</button>` : ''}
+            <button type="button" class="ti-x" title="Xoá nhóm" aria-label="Xoá nhóm" data-act="gdel" data-g="${gi}">×</button></div>
+          ${g.items.map((it, ii) => itemHTML(it, gi, ii)).join('')}
+          <div class="tg-add">
+            <button type="button" class="btn-soft lift" data-act="addrow" data-g="${gi}">+ Thêm câu</button>
+            <button type="button" class="btn-line lift" data-act="addwords" data-g="${gi}">+ Cụm từ</button>
+            <button type="button" class="btn-line lift" data-act="bulk" data-g="${gi}">Dán nhiều dòng</button>
+            <span class="tg-more">thêm: <button type="button" data-act="add" data-t="label" data-g="${gi}">nhãn</button> · <button type="button" data-act="add" data-t="note" data-g="${gi}">ghi chú</button> · <button type="button" data-act="add" data-t="tip" data-g="${gi}">mẹo</button></span>
+          </div>
+          ${bulkFor === gi ? `<div class="tg-bulk pop"><label class="small"><b>Dán từ Word / Docs:</b> mỗi dòng một câu. Dòng bắt đầu bằng <code>VD:</code> thành ví dụ của câu ngay trên, <code>TỪ:</code> thành cụm từ, <code>##</code> thành nhóm mới.</label>
+            <textarea id="tg-bulk-ta" rows="5"></textarea>
+            <div class="row" style="gap:8px"><button type="button" class="btn small" data-act="bulkadd" data-g="${gi}">Thêm vào nhóm</button><button type="button" class="btn ghost small" data-act="bulk" data-g="${gi}">Huỷ</button></div></div>` : ''}
+        </div>`).join('')}
+      <button type="button" class="tpl2-addgroup lift" data-act="addgroup">+ Thêm nhóm câu</button>`;
+    main.querySelectorAll('textarea').forEach(autosize);
+    const pe = main.querySelector('.pop textarea, .pop input');
+    if (pe) pe.focus();
+    pop = null;
+  };
+  const renderAside = () => {
+    aside.innerHTML = `
+      <div class="card tpl2-preview"><div class="tp-h">👀 Học sinh sẽ thấy</div>
+        <div class="tpl-head">${esc(m.section || 'Tên mục')}</div><div class="tpl-lines" id="tp-lines"></div></div>
+      <button type="button" class="btn tpl2-save" id="tm-save">${m.id ? 'Lưu mục này' : 'Lưu mục mới'}</button>
+      <div class="small muted" id="tm-state" style="text-align:center">Ctrl + S để lưu nhanh</div>
+      ${m.id ? '<button type="button" class="btn ghost small danger-line" id="tm-del">Xoá mục này</button>' : ''}`;
+    document.getElementById('tm-save').addEventListener('click', save);
+    document.getElementById('tm-del')?.addEventListener('click', del);
+    refreshPreview();
+  };
+  let pvTimer = null;
+  const refreshPreview = () => {
+    clearTimeout(pvTimer);
+    pvTimer = setTimeout(() => {
+      const el = document.getElementById('tp-lines');
+      if (el) el.innerHTML = templateLinesHTML(serializeTemplate(m.groups)) || '<span class="muted small">Chưa có câu nào.</span>';
+      const h = aside.querySelector('.tpl-head'); if (h) h.textContent = m.section || 'Tên mục';
+    }, 120);
+  };
+  const touch = () => {
+    dirty = true;
+    const st = document.getElementById('tm-state'); if (st) st.textContent = '● Có thay đổi chưa lưu';
+    refreshPreview();
+  };
+
+  main.addEventListener('input', (e) => {
+    const el = e.target, d = el.dataset;
+    if (el.tagName === 'TEXTAREA') autosize(el);
+    if (el.id === 'tm-sec') m.section = el.value;
+    else if (el.id === 'tm-order') m.sort_order = Number(el.value) || 0;
+    else if (d.f === 'gtitle') m.groups[+d.g].title = el.value;
+    else if (d.f === 's') m.groups[+d.g].items[+d.i].s = el.value;
+    else if (d.f === 'ex') m.groups[+d.g].items[+d.i].ex[+d.k] = el.value;
+    else if (d.f === 'text') m.groups[+d.g].items[+d.i].text = el.value;
+    else return;
+    touch();
+  });
+  main.addEventListener('change', (e) => {
+    if (e.target.id === 'tm-cat') { m.category = e.target.value; touch(); }
+    if (e.target.id === 'tm-task') { m.task_type = e.target.value; touch(); }
+    if (e.target.id === 'tm-kind' && e.target.value) { m.kind = e.target.value; touch(); renderMain(); }
+  });
+  main.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (el.dataset.f === 'wnew' && (e.key === 'Enter' || e.key === ',') && el.value.trim()) {
+      e.preventDefault();
+      const it = m.groups[+el.dataset.g].items[+el.dataset.i];
+      it.list.push(...el.value.split(TPL_WORD_SPLIT).map((w) => w.trim()).filter(Boolean));
+      touch(); renderMain();
+      main.querySelector(`.ti-wnew[data-g="${el.dataset.g}"][data-i="${el.dataset.i}"]`)?.focus();
+    }
+    // Enter ở cuối câu mẫu: thêm câu mới ngay dưới
+    if (el.dataset.f === 's' && e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const g = +el.dataset.g, i = +el.dataset.i;
+      m.groups[g].items.splice(i + 1, 0, { t: 'row', s: '', ex: [] });
+      pop = `${g}:${i + 1}`; touch(); renderMain();
+    }
+  });
+  main.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const d = b.dataset, g = Number(d.g), i = Number(d.i), G = m.groups[g];
+    const its = G?.items;
+    switch (d.act) {
+      case 'cls': { const c = Number(d.c); if (m.classes.has(c)) m.classes.delete(c); else m.classes.add(c); break; }
+      case 'kind': m.kind = d.k; break;
+      case 'addrow': its.push({ t: 'row', s: '', ex: [] }); pop = `${g}:${its.length - 1}`; break;
+      case 'addwords': {
+        const w = its.findIndex((x) => x.t === 'words');
+        if (w >= 0) { renderMain(); main.querySelector(`.ti-wnew[data-g="${g}"][data-i="${w}"]`)?.focus(); return; }
+        its.push({ t: 'words', list: [] }); pop = `${g}:${its.length - 1}`; break;
+      }
+      case 'add': its.push(d.t === 'row' ? { t: 'row', s: '', ex: [] } : { t: d.t, text: '' }); pop = `${g}:${its.length - 1}`; break;
+      case 'addex': its[i].ex.push(''); renderMain(); { const all2 = main.querySelectorAll(`textarea[data-f="ex"][data-g="${g}"][data-i="${i}"]`); all2[all2.length - 1]?.focus(); } touch(); return;
+      case 'delex': its[i].ex.splice(Number(d.k), 1); break;
+      case 'delw': its[i].list.splice(Number(d.k), 1); break;
+      case 'del': its.splice(i, 1); break;
+      case 'up': [its[i - 1], its[i]] = [its[i], its[i - 1]]; break;
+      case 'gup': [m.groups[g - 1], m.groups[g]] = [m.groups[g], m.groups[g - 1]]; break;
+      case 'gdel': {
+        const drop = () => { m.groups.splice(g, 1); if (!m.groups.length) m.groups.push({ title: '', items: [] }); touch(); renderMain(); };
+        if (!G.items.some((x) => (x.s || x.text || (x.list || []).length))) { drop(); return; }
+        confirmBox('Xoá nhóm này?', `<p>Xoá nhóm <strong>${esc(G.title || 'mở đầu')}</strong> và mọi câu trong nhóm?</p>`, 'Xoá nhóm', 'danger').then((ok) => { if (ok) drop(); });
+        return;
+      }
+      case 'addgroup': m.groups.push({ title: '', items: [{ t: 'row', s: '', ex: [] }] }); pop = 'g' + (m.groups.length - 1); break;
+      case 'bulk': bulkFor = bulkFor === g ? -1 : g; renderMain(); document.getElementById('tg-bulk-ta')?.focus(); return;
+      case 'bulkadd': {
+        const txt = document.getElementById('tg-bulk-ta')?.value || '';
+        const parsed = parseTemplate(txt);
+        if (!parsed.some((x) => x.items.length || x.title)) { toast('Chưa có dòng nào để thêm.', 'warn'); return; }
+        const [first, ...rest] = parsed;
+        if (!first.title) its.push(...first.items); else rest.unshift(first);
+        m.groups.splice(g + 1, 0, ...rest);
+        bulkFor = -1; pop = rest.length ? 'g' + (g + 1) : null;
+        toast(`Đã thêm ${parsed.reduce((n, x) => n + x.items.filter((y) => y.t === 'row').length, 0)} câu`, 'ok');
+        break;
+      }
+      default: return;
+    }
+    touch(); renderMain();
+  });
+
+  async function save() {
+    const btn = document.getElementById('tm-save');
+    if (!m.section.trim()) { toast('Hãy đặt tên mục (vd: Overview).', 'warn'); document.getElementById('tm-sec')?.focus(); return; }
+    const row = { task_type: m.task_type, category: m.category, section: m.section.trim(), content: serializeTemplate(m.groups), sort_order: m.sort_order, kind: m.kind };
+    btn.disabled = true;
+    let tid = m.id;
+    const res = tid ? await sb.from('sentence_templates').update(row).eq('id', tid)
+      : await sb.from('sentence_templates').insert(row).select('id').single();
+    btn.disabled = false;
+    if (res.error) { toast(dbHint(res.error), 'error', 8000); return; }
+    if (!tid) tid = res.data.id;
+    if (tplClasses.length) {
+      const before = openOf(m.id || -1);
+      const add = [...m.classes].filter((c) => !before.has(c)).map((c) => ({ class_id: c, template_id: tid }));
+      const delC = [...before].filter((c) => !m.classes.has(c));
+      if (add.length) { const { error: e1 } = await sb.from('class_templates').insert(add); if (e1) toast(dbHint(e1), 'error', 8000); }
+      if (delC.length) await sb.from('class_templates').delete().eq('template_id', tid).in('class_id', delC);
+    }
+    dirty = false;
+    btn.classList.remove('sparkle'); void btn.offsetWidth; btn.classList.add('sparkle');
+    btn.textContent = 'Đã lưu ✓';
+    toast('Đã lưu mục mẫu câu', 'ok');
+    setTimeout(() => { if (ctx.alive()) { location.hash = link({ id: tid }); route(); } }, 650);
+  }
+  async function del() {
+    if (!await confirmBox('Xoá mục này?', `<p>Xoá hẳn mục <strong>${esc(m.section)}</strong>? Không khôi phục được.</p>`, 'Xoá', 'danger')) return;
+    const { error: err } = await sb.from('sentence_templates').delete().eq('id', m.id);
     if (err) { toast(dbHint(err), 'error'); return; }
-    toast('Đã xoá', 'ok');
-    route();
-  }));
+    dirty = false; toast('Đã xoá', 'ok');
+    location.hash = link({}); route();
+  }
+  const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } };
+  const onUnload = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('beforeunload', onUnload);
+  onCleanup(() => { document.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', onUnload); });
+  renderMain();
+  renderAside();
+  if (!m.id) document.getElementById('tm-sec')?.focus();
 }
 
 // =====================================================================
