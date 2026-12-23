@@ -466,3 +466,49 @@ export function analyzeCell(chart, ti, ri, ci) {
     otherCols, otherTables, nearCols, nearRows,
   };
 }
+
+// =====================================================================
+//  MẪU CÂU: chuyển nội dung dạng chữ (## nhóm, ### nhãn, > ghi chú, VD:, TỪ:, MẸO:)
+//  sang cấu trúc để sửa bằng nút bấm, rồi ghi lại đúng định dạng cũ.
+// =====================================================================
+export const TPL_WORD_SPLIT = /\s*,\s*(?![^()]*\))/;
+export function parseTemplate(content) {
+  const groups = [{ title: '', items: [] }];
+  const cur = () => groups[groups.length - 1];
+  String(content || '').split('\n').map((l) => l.trim()).filter(Boolean).forEach((l) => {
+    const it = cur().items;
+    if (/^##(?!#)/.test(l)) { groups.push({ title: l.replace(/^#+\s*/, ''), items: [] }); return; }
+    if (l.startsWith('###')) { it.push({ t: 'label', text: l.replace(/^#+\s*/, '') }); return; }
+    if (l.startsWith('>')) { it.push({ t: 'note', text: l.replace(/^>\s*/, '') }); return; }
+    if (/^MẸO\s*:/i.test(l)) { it.push({ t: 'tip', text: l.replace(/^MẸO\s*:\s*/i, '') }); return; }
+    if (/^TỪ\s*:/i.test(l)) { it.push({ t: 'words', list: l.replace(/^TỪ\s*:\s*/i, '').split(TPL_WORD_SPLIT).map((w) => w.trim()).filter(Boolean) }); return; }
+    if (/^VD\s*:/i.test(l)) {
+      const ex = l.replace(/^VD\s*:\s*/i, '');
+      const last = it[it.length - 1];
+      if (last && last.t === 'row') last.ex.push(ex); else it.push({ t: 'ex', text: ex });
+      return;
+    }
+    it.push({ t: 'row', s: l, ex: [] });
+  });
+  // nhóm đầu không tiêu đề và trống thì bỏ (khi nội dung bắt đầu bằng ##)
+  if (groups.length > 1 && !groups[0].items.length) groups.shift();
+  return groups;
+}
+export function serializeTemplate(groups) {
+  const out = [];
+  const one = (s) => String(s || '').replace(/\s*\n\s*/g, ' ').trim();
+  (groups || []).forEach((g) => {
+    if (one(g.title)) out.push('## ' + one(g.title));
+    (g.items || []).forEach((it) => {
+      if (it.t === 'row') {
+        if (one(it.s)) out.push(one(it.s));
+        (it.ex || []).map(one).filter(Boolean).forEach((x) => out.push('VD: ' + x));
+      } else if (it.t === 'label') { if (one(it.text)) out.push('### ' + one(it.text)); }
+      else if (it.t === 'note') { if (one(it.text)) out.push('> ' + one(it.text)); }
+      else if (it.t === 'tip') { if (one(it.text)) out.push('MẸO: ' + one(it.text)); }
+      else if (it.t === 'ex') { if (one(it.text)) out.push('VD: ' + one(it.text)); }
+      else if (it.t === 'words') { const w = (it.list || []).map(one).filter(Boolean); if (w.length) out.push('TỪ: ' + w.join(', ')); }
+    });
+  });
+  return out.join('\n');
+}
