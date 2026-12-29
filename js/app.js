@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612291826';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612291832';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612291826';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612291826';
+} from './core.js?v=202612291832';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612291832';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -411,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612291826');
+const loadTeacher = () => import('./teacher.js?v=202612291832');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -441,6 +441,7 @@ const routes = [
 
 async function route() {
   runCleanups();
+  document.body.classList.remove('theme-t2');
   const token = ++state.routeToken;
   const ctx = { alive: () => token === state.routeToken };
   window.scrollTo(0, 0);
@@ -586,7 +587,7 @@ async function viewStudentHome(ctx) {
       const mine = subs.filter((s) => s.prompt_id === p.id);
       const best = Math.max(...mine.map((s) => Number(s.band_overall) || 0), 0);
       return `
-        <div class="card prompt-card">
+        <div class="card prompt-card ${p.task_type === 'task2' ? 't2' : ''}">
           <div class="row" style="gap:8px;align-items:center">
             ${promptIconHTML(p)}
             <span class="badge ${p.task_type}">${p.task_type === 'task1' ? 'Task 1' : 'Task 2'}</span>
@@ -657,15 +658,20 @@ small,.note,.n,.ph .sc,.words,.msg,.fb,.tools button,.toc a,.prog,.stage,.ask,.k
 .ev.on{background:var(--hl)!important;box-shadow:0 0 0 3px var(--hl)!important;color:var(--ink)!important}
 button:focus-visible,[tabindex]:focus-visible{outline-color:var(--mint)!important}`;
 
+// Luyện thêm (Task 2): cùng giao diện nhưng tông tím lavender
+const READING_PURPLE = `:root,:root[data-theme]{--ink:#26215C;--mut:#5B5790;--line:#E3E0FB;--card:#F5F4FE;--blue:#EEEDFE;--acc:#534AB7;--ok:#1F8A4C;--hl:#E1DEFB;--mint:#7F77DD}
+html,body{color:var(--ink)}
+h3 .n,.toc a.done,.toc a:hover{background:#EEEDFE!important;color:#3C3489}`;
+
 // Script chèn vào đầu bài học: lưu bài làm theo từng tài khoản, báo điểm, sửa link mục lục, chặn sao chép
-function readingShim(prefix, noCopy) {
+function readingShim(prefix, noCopy, purple) {
   return `<script>(function(){
 var P=${JSON.stringify(prefix)},S=Storage.prototype,g=S.getItem,s=S.setItem,r=S.removeItem;
 var post=function(m){try{m.rl=1;parent.postMessage(m,'*')}catch(e){}};
 S.getItem=function(k){return g.call(this,P+k)};
 S.setItem=function(k,v){s.call(this,P+k,v);post({t:'state',k:String(k),v:String(v)})};
 S.removeItem=function(k){r.call(this,P+k);post({t:'state',k:String(k),v:null})};
-document.addEventListener('DOMContentLoaded',function(){var th=document.createElement('style');th.textContent=${JSON.stringify(READING_THEME)};document.body.appendChild(th)});
+document.addEventListener('DOMContentLoaded',function(){var th=document.createElement('style');th.textContent=${JSON.stringify(purple ? READING_THEME + READING_PURPLE : READING_THEME)};document.body.appendChild(th)});
 addEventListener('lesson-progress',function(e){post({t:'progress',d:e.detail})});
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;e.preventDefault();var el=document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));if(el)scrollTo({top:el.getBoundingClientRect().top+scrollY-70,behavior:'smooth'})},true);
 ${noCopy ? `['copy','cut','contextmenu','dragstart'].forEach(function(t){document.addEventListener(t,function(e){e.preventDefault()},true)});
@@ -674,11 +680,11 @@ document.addEventListener('DOMContentLoaded',function(){var st=document.createEl
 }
 
 // Gắn bài học vào khung (iframe cùng nguồn). opts: lessonId, saved (state đã lưu), onState, onProgress
-function mountReading(frame, html, { lessonId, saved = {}, noCopy = false, onState, onProgress }) {
+function mountReading(frame, html, { lessonId, saved = {}, noCopy = false, purple = false, onState, onProgress }) {
   const prefix = `rl:${state.user.id}:${lessonId}:`;
   // nạp bài làm đã lưu trên máy chủ (nếu có) để học tiếp trên máy khác
   Object.entries(saved || {}).forEach(([k, v]) => { try { if (v != null) localStorage.setItem(prefix + k, v); } catch { /* bỏ qua */ } });
-  const shim = readingShim(prefix, noCopy);
+  const shim = readingShim(prefix, noCopy, purple);
   const doc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + shim) : shim + html;
   const onMsg = (e) => {
     if (e.source !== frame.contentWindow || !e.data || e.data.rl !== 1) return;
@@ -692,6 +698,7 @@ function mountReading(frame, html, { lessonId, saved = {}, noCopy = false, onSta
 
 async function viewReadingList(ctx, kind = 'reading') {
   const K = LESSON_KINDS[kind];
+  document.body.classList.toggle('theme-t2', kind === 'practice');
   const [{ data: lessons, error }, { data: prog }] = await Promise.all([
     sb.from('reading_lessons').select('id, title, description, sort_order, created_at').eq('kind', kind).order('sort_order').order('id'),
     sb.from('reading_progress').select('lesson_id, correct, total, updated_at').eq('student_id', state.user.id),
@@ -721,12 +728,13 @@ async function viewReadingLesson(ctx) {
   if (!ctx.alive()) return;
   if (error) throw error;
   if (!l) { renderError('Không mở được bài này (có thể giáo viên đã đóng bài).'); return; }
+  document.body.classList.toggle('theme-t2', l.kind === 'practice');
   $app.innerHTML = `
     <div class="reading-top"><a class="btn ghost small" href="${(LESSON_KINDS[l.kind] || LESSON_KINDS.reading)[isTeacher ? 'admin' : 'list']}">← Danh sách bài</a>
       <strong>${esc(l.title)}</strong>${isTeacher ? '<span class="badge">Xem thử: bài làm của giáo viên không được lưu</span>' : '<span class="small muted" id="rl-save"></span>'}</div>
     <iframe class="reading-frame" id="rl-frame" title="${esc(l.title)}"></iframe>`;
   const frame = document.getElementById('rl-frame');
-  if (isTeacher) { mountReading(frame, l.html, { lessonId: id }); return; }
+  if (isTeacher) { mountReading(frame, l.html, { lessonId: id, purple: l.kind === 'practice' }); return; }
   const st = { ...(prog.data?.state || {}) };
   let correct = prog.data?.correct || 0, total = prog.data?.total || 0, timer = null, dirty = false;
   const label = document.getElementById('rl-save');
@@ -739,7 +747,7 @@ async function viewReadingLesson(ctx) {
   const queue = () => { dirty = true; if (label) label.textContent = 'Đang lưu…'; if (!timer) timer = setTimeout(save, 1500); };
   onCleanup(() => { if (timer) { clearTimeout(timer); save(); } });
   mountReading(frame, l.html, {
-    lessonId: id, saved: st, noCopy: true,
+    lessonId: id, saved: st, noCopy: true, purple: l.kind === 'practice',
     onState: (k, v) => { if (v == null) delete st[k]; else st[k] = v; queue(); },
     onProgress: (d) => { const c = Number(d.correct) || 0, t = Number(d.total) || 0; if (c !== correct || t !== total) { correct = c; total = t; queue(); } },
   });
@@ -1710,6 +1718,7 @@ async function viewWrite(ctx) {
   if (!ctx.alive()) return;
   if (error) throw error;
   if (!p) { renderError('Không tìm thấy đề bài, hoặc đề chưa được mở cho lớp của bạn.'); return; }
+  document.body.classList.toggle('theme-t2', p.task_type === 'task2');
 
   let initialText = '';
   if (rev) {
@@ -2375,6 +2384,7 @@ async function viewResult(ctx) {
   if (error) throw error;
   if (!s) { renderError('Không tìm thấy bài làm.'); return; }
   const p = s.prompts || {};
+  document.body.classList.toggle('theme-t2', p.task_type === 'task2');
   const [{ data: anns }, { data: ans }, fbRes, samples] = await Promise.all([
     sb.from('annotations').select('*').eq('submission_id', id).order('start_offset'),
     sb.from('prompt_answers').select('model_answer').eq('prompt_id', s.prompt_id).maybeSingle(),

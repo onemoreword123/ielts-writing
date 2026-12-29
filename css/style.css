@@ -931,3 +931,28 @@ table.dt td.rh { min-width: 92px; }
 @media (max-width: 640px) { .pe-orow { grid-template-columns: 1fr 34px; } .pe-olabel { grid-column: 1 / -1; } }
 .pe-card > .ti-wnew { flex: none; }
 .pe-orow { grid-template-columns: 160px minmax(0, 1fr) 34px; }
+
+/* ---------- WRITING TASK 2: TÍM LAVENDER ----------
+   body.theme-t2: trang viết bài / kết quả Task 2, mục Luyện thêm (thanh menu trên cùng giữ màu xanh lá)
+   .prompt-card.t2: thẻ đề Task 2 ở trang chủ */
+body.theme-t2 { background: #F6F5FE; }
+body.theme-t2 #app, .prompt-card.t2 {
+  --ink: #26215C; --accent: #3C3489; --muted: #5B5790; --line: #E3E0FB;
+  --mint: #7F77DD; --mint-soft: #EEEDFE; --mint-ink: #3C3489; --accent-2: #AFA9EC;
+  --shadow: 0 6px 18px rgba(60,52,137,.06);
+  color: #26215C;
+}
+body.theme-t2 #app .card { background: #FFFFFF; }
+body.theme-t2 #app input[type=text], body.theme-t2 #app input[type=number], body.theme-t2 #app input[type=search], body.theme-t2 #app select, body.theme-t2 #app textarea,
+body.theme-t2 #app .btn.ghost, .prompt-card.t2 .btn.ghost,
+body.theme-t2 #app .essay, body.theme-t2 #app .g-ed, body.theme-t2 #app .g-part, body.theme-t2 #app .rich-box { border-color: #CECBF6; }
+body.theme-t2 #app input:focus, body.theme-t2 #app textarea:focus, body.theme-t2 #app .g-ed:focus { outline-color: rgba(127,119,221,.35); border-color: #7F77DD; }
+body.theme-t2 #app .g-part:focus-within { border-color: #AFA9EC; box-shadow: 0 6px 18px rgba(83,74,183,.14); }
+body.theme-t2 #app .info-box { background: #F1F0FE; color: #3C3489; border-color: #DCD9FA; }
+body.theme-t2 #app .tabs button.active { background: #3C3489; border-color: #3C3489; }
+body.theme-t2 #app .reading-ico, .prompt-card.t2 .pt-icon { background: #EEEDFE; }
+body.theme-t2 #app .reading-prog i { background: #7F77DD; }
+body.theme-t2 #app .reading-frame { border-color: #CECBF6; }
+.prompt-card.t2 { background: #FBFAFF; border-color: #DCD9FA; }
+.prompt-card.t2 h3 { color: #26215C; }
+.badge.task2 { background: #EEEDFE; color: #3C3489; }
