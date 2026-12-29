@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612231635';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612291826';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612231635';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612231635';
+} from './core.js?v=202612291826';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612291826';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -314,8 +314,8 @@ function renderNav() {
   document.getElementById('user-name').textContent =
     state.profile.full_name + (state.profile.role === 'teacher' ? ' (Giáo viên)' : '');
   const links = state.profile.role === 'teacher'
-    ? [['#/t/queue', 'Bài chờ chấm'], ['#/t/live', '🔴 Đang viết'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/t/reading', '📖 Reading'], ['#/t/students', 'Lớp học'], ['#/templates', 'Mẫu câu'], ['#/t/stats', 'Thống kê lỗi']]
-    : [['#/home', 'Đề bài'], ['#/submissions', 'Bài đã nộp'], ...(state.hasReading ? [['#/reading', '📖 Reading']] : []), ['#/stats', 'Lỗi của tôi']];
+    ? [['#/t/queue', 'Chờ chấm'], ['#/t/live', '🔴 Đang viết'], ['#/t/prompts', 'Đề bài'], ['#/t/samples', 'Bài mẫu'], ['#/templates', 'Mẫu câu'], ['#/t/practice', 'Luyện thêm'], ['#/t/reading', 'Reading'], ['#/t/students', 'Lớp học'], ['#/t/stats', 'Thống kê']]
+    : [['#/home', 'Đề bài'], ['#/submissions', 'Bài đã nộp'], ...(state.hasPractice ? [['#/practice', '✏️ Luyện thêm']] : []), ...(state.hasReading ? [['#/reading', '📖 Reading']] : []), ['#/stats', 'Lỗi của tôi']];
   const cur = location.hash.split('?')[0];
   $nav.innerHTML = links.map(([h, t]) => `<a href="${h}" class="${cur.startsWith(h) ? 'active' : ''}">${t}</a>`).join('');
   refreshPastePill();
@@ -411,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612231635');
+const loadTeacher = () => import('./teacher.js?v=202612291826');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -432,7 +432,9 @@ const routes = [
   [/^#\/t\/live\/([0-9a-z-]+)$/, 'teacher', T('viewLiveWatch')],
   [/^#\/t\/sample\/(new|\d+)$/, 'teacher', T('viewSampleEdit')],
   [/^#\/sample\/(\d+)$/, 'any', viewSample],
-  [/^#\/reading$/, 'student', viewReadingList],
+  [/^#\/reading$/, 'student', (ctx) => viewReadingList(ctx, 'reading')],
+  [/^#\/practice$/, 'student', (ctx) => viewReadingList(ctx, 'practice')],
+  [/^#\/t\/practice$/, 'teacher', T('viewPracticeAdmin')],
   [/^#\/reading\/(\d+)$/, 'any', viewReadingLesson],
   [/^#\/t\/reading$/, 'teacher', T('viewReadingAdmin')],
 ];
@@ -541,8 +543,8 @@ function studentHeroHTML(subs, pending) {
 
 async function viewStudentHome(ctx) {
   // giáo viên vừa mở / đóng bài Reading → cập nhật thanh menu
-  const had = state.hasReading;
-  refreshHasReading().then(() => { if (state.hasReading !== had && ctx.alive()) renderNav(); });
+  const had = `${state.hasReading}${state.hasPractice}`;
+  refreshHasReading().then(() => { if (`${state.hasReading}${state.hasPractice}` !== had && ctx.alive()) renderNav(); });
   const [{ data: prompts, error: e1 }, { data: subs, error: e2 }, samples] = await Promise.all([
     sb.from('prompts').select('id, task_type, category, title, prompt, time_limit_min, min_words, created_at')
       .eq('is_active', true).order('created_at', { ascending: false }),
@@ -613,12 +615,20 @@ async function viewStudentHome(ctx) {
 //  READING: bài học tương tác (file HTML giáo viên tải lên, lưu trong CSDL).
 //  Học sinh chỉ thấy bài giáo viên đã mở cho lớp / cho riêng mình. Bài chỉ tải khi mở.
 // =====================================================================
+// Hai loại bài học tương tác dùng chung cách hoạt động
+const LESSON_KINDS = {
+  reading: { icon: '📖', name: 'Reading', list: '#/reading', admin: '#/t/reading', unit: 'bài đọc' },
+  practice: { icon: '✏️', name: 'Luyện thêm', list: '#/practice', admin: '#/t/practice', unit: 'bài luyện thêm' },
+};
 async function refreshHasReading() {
-  if (!state.user || state.profile?.role !== 'student') { state.hasReading = false; return; }
+  if (!state.user || state.profile?.role !== 'student') { state.hasReading = false; state.hasPractice = false; return; }
   try {
-    const { count, error } = await sb.from('reading_access').select('id', { count: 'exact', head: true });
-    state.hasReading = !error && count > 0;
-  } catch { state.hasReading = false; }
+    // RLS chỉ trả về bài đã mở cho học sinh này
+    const { data, error } = await sb.from('reading_lessons').select('id, kind');
+    const kinds = new Set(error ? [] : (data || []).map((x) => x.kind || 'reading'));
+    state.hasReading = kinds.has('reading');
+    state.hasPractice = kinds.has('practice');
+  } catch { state.hasReading = false; state.hasPractice = false; }
 }
 
 // Giao diện chung cho mọi bài Reading: nền trắng, màu xanh lá của trang, font Mulish, cỡ chữ đồng đều
@@ -680,38 +690,39 @@ function mountReading(frame, html, { lessonId, saved = {}, noCopy = false, onSta
   frame.srcdoc = doc;
 }
 
-async function viewReadingList(ctx) {
+async function viewReadingList(ctx, kind = 'reading') {
+  const K = LESSON_KINDS[kind];
   const [{ data: lessons, error }, { data: prog }] = await Promise.all([
-    sb.from('reading_lessons').select('id, title, description, sort_order, created_at').order('sort_order').order('id'),
+    sb.from('reading_lessons').select('id, title, description, sort_order, created_at').eq('kind', kind).order('sort_order').order('id'),
     sb.from('reading_progress').select('lesson_id, correct, total, updated_at').eq('student_id', state.user.id),
   ]);
   if (!ctx.alive()) return;
   if (error) throw error;
   const pOf = Object.fromEntries((prog || []).map((x) => [x.lesson_id, x]));
   $app.innerHTML = `
-    <div class="page-head"><div><h1>📖 Reading</h1><p class="muted">Các bài đọc giáo viên đã mở cho bạn. Bài làm được lưu tự động, học tiếp được trên máy khác.</p></div></div>
+    <div class="page-head"><div><h1>${K.icon} ${K.name}</h1><p class="muted">Các ${K.unit} giáo viên đã mở cho bạn. Bài làm được lưu tự động, học tiếp được trên máy khác.</p></div></div>
     ${lessons?.length ? `<div class="reading-list">${lessons.map((l) => {
       const p = pOf[l.id]; const pct = p?.total ? Math.round((p.correct / p.total) * 100) : 0;
       return `<a class="card reading-card" href="#/reading/${l.id}">
-        <div class="reading-ico">📖</div>
-        <div class="reading-body"><h3>${esc(l.title || 'Bài đọc')}</h3>${l.description ? `<p class="muted small">${esc(l.description)}</p>` : ''}
+        <div class="reading-ico">${K.icon}</div>
+        <div class="reading-body"><h3>${esc(l.title || 'Bài học')}</h3>${l.description ? `<p class="muted small">${esc(l.description)}</p>` : ''}
           <div class="reading-prog"><span><i style="width:${pct}%"></i></span><small>${p?.total ? `${p.correct}/${p.total} câu đúng` : 'Chưa làm'}</small></div></div>
         <span class="btn">${p ? 'Học tiếp' : 'Bắt đầu'} →</span></a>`;
-    }).join('')}</div>` : '<div class="card empty">Giáo viên chưa mở bài đọc nào cho bạn.</div>'}`;
+    }).join('')}</div>` : `<div class="card empty">Giáo viên chưa mở ${K.unit} nào cho bạn.</div>`}`;
 }
 
 async function viewReadingLesson(ctx) {
   const id = Number(ctx.params[0]);
   const isTeacher = state.profile.role === 'teacher';
   const [{ data: l, error }, prog] = await Promise.all([
-    sb.from('reading_lessons').select('id, title, html').eq('id', id).maybeSingle(),
+    sb.from('reading_lessons').select('id, title, html, kind').eq('id', id).maybeSingle(),
     isTeacher ? Promise.resolve({ data: null }) : sb.from('reading_progress').select('state, correct, total').eq('student_id', state.user.id).eq('lesson_id', id).maybeSingle(),
   ]);
   if (!ctx.alive()) return;
   if (error) throw error;
-  if (!l) { renderError('Không mở được bài đọc này (có thể giáo viên đã đóng bài).'); return; }
+  if (!l) { renderError('Không mở được bài này (có thể giáo viên đã đóng bài).'); return; }
   $app.innerHTML = `
-    <div class="reading-top"><a class="btn ghost small" href="${isTeacher ? '#/t/reading' : '#/reading'}">← Danh sách bài</a>
+    <div class="reading-top"><a class="btn ghost small" href="${(LESSON_KINDS[l.kind] || LESSON_KINDS.reading)[isTeacher ? 'admin' : 'list']}">← Danh sách bài</a>
       <strong>${esc(l.title)}</strong>${isTeacher ? '<span class="badge">Xem thử: bài làm của giáo viên không được lưu</span>' : '<span class="small muted" id="rl-save"></span>'}</div>
     <iframe class="reading-frame" id="rl-frame" title="${esc(l.title)}"></iframe>`;
   const frame = document.getElementById('rl-frame');

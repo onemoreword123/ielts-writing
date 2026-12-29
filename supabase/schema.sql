@@ -655,3 +655,7 @@ create policy "reading_progress_select" on public.reading_progress for select to
 drop policy if exists "reading_progress_own_write" on public.reading_progress;
 create policy "reading_progress_own_write" on public.reading_progress for all to authenticated
   using (student_id = auth.uid()) with check (student_id = auth.uid() and public.can_read_lesson(lesson_id));
+
+-- Loại bài học tương tác: 'reading' (Reading) hoặc 'practice' (Luyện thêm / Extra practice)
+alter table public.reading_lessons add column if not exists kind text not null default 'reading';
+create index if not exists reading_lessons_kind_idx on public.reading_lessons (kind, sort_order);

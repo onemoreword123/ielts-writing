@@ -2,16 +2,16 @@
 //  PHẦN GIÁO VIÊN — chỉ tải khi giáo viên đăng nhập (xem loadTeacher trong app.js)
 //  Lưu ý: số ?v= trong các dòng import phải trùng với index.html (bump-version.sh tự lo).
 // =====================================================================
-import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612231635';
-import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText, parseTemplate, serializeTemplate, TPL_WORD_SPLIT } from './core.js?v=202612231635';
+import { STUDENT_EMAIL_DOMAIN } from './config.js?v=202612291826';
+import { CRITERIA, TAGS, countWords, overallBand, esc, fmtDuration, fmtDate, fmtBand, parseChartText, formatChartText, parseTemplate, serializeTemplate, TPL_WORD_SPLIT } from './core.js?v=202612291826';
 import {
   parsePastedFeedback, feedbackHTML, feedbackLegendHTML, wireFeedback, deriveAnnotations, FB_TAGS,
   cleanHTML, cleanPaste, buildDocRows, docToEditor, splitTag,
-} from './feedback.js?v=202612231635';
+} from './feedback.js?v=202612291826';
 import {
   $app, KIND_LABELS, brainstormViewHTML, chartSVG, confirmBox, errorItemHTML, fetchAll, hasChart, highlightedHTML, lineChart, modal, onCleanup, paintBrainstormView, promptVisualHTML, readingLinksHTML, renderError, renderStats, route, sampleStatusHTML, sb, templateLinesHTML, toast, vocabChipsHTML, wireEssayAndList, RICH_COLORS, looksRich, brainstormBoxHTML, mountBrainstorm,
   richClean, richNoColor, flatText, skeleton, plainToRich, caretFlat, setCaretFlat, richToolbarHTML, bindRichToolbar,
-} from './app.js?v=202612231635';
+} from './app.js?v=202612291826';
 
 // Nén ảnh trước khi tải lên: tối đa 1400px, WebP chất lượng 80 (ảnh SVG/GIF giữ nguyên)
 async function compressImage(file) {
@@ -2414,9 +2414,13 @@ function pickHtmlFile() {
   });
 }
 
-export async function viewReadingAdmin(ctx) {
+export const viewPracticeAdmin = (ctx) => viewReadingAdmin(ctx, 'practice');
+export async function viewReadingAdmin(ctx, kind = 'reading') {
+  const K = kind === 'practice'
+    ? { icon: '✏️', name: 'Luyện thêm', what: 'bài luyện thêm' }
+    : { icon: '📖', name: 'Reading', what: 'bài Reading' };
   const [lessons, access, classes, students, progress] = await Promise.all([
-    fetchAll(() => sb.from('reading_lessons').select('id, title, description, sort_order, created_at, updated_at').order('sort_order').order('id')),
+    fetchAll(() => sb.from('reading_lessons').select('id, title, description, sort_order, created_at, updated_at').eq('kind', kind).order('sort_order').order('id')),
     fetchAll(() => sb.from('reading_access').select('id, lesson_id, class_id, student_id')),
     fetchAll(() => sb.from('classes').select('id, code, level').order('code')),
     fetchAll(() => sb.from('profiles').select('id, full_name, username, class_id').eq('role', 'student').order('full_name')),
@@ -2470,19 +2474,19 @@ export async function viewReadingAdmin(ctx) {
   };
 
   $app.innerHTML = `
-    <div class="page-head"><div><h1>📖 Reading</h1>
+    <div class="page-head"><div><h1>${K.icon} ${K.name}</h1>
       <p class="muted">Tải bài học dạng file .html lên, rồi bấm tên lớp (hoặc chọn từng học sinh) để mở bài. Học sinh chỉ thấy và tải được bài đã mở cho mình; bài chỉ tải khi học sinh bấm vào học, nên không làm chậm trang.</p></div>
       <button class="btn" id="r-add">➕ Thêm bài (file .html)</button></div>
-    ${lessons.length ? lessons.map(lessonHTML).join('') : '<div class="card empty">Chưa có bài Reading nào. Bấm “Thêm bài” để tải file .html lên.</div>'}`;
+    ${lessons.length ? lessons.map(lessonHTML).join('') : `<div class="card empty">Chưa có ${K.what} nào. Bấm “Thêm bài” để tải file .html lên.</div>`}`;
 
-  const reload = () => { if (ctx.alive()) viewReadingAdmin(ctx); };
+  const reload = () => { if (ctx.alive()) viewReadingAdmin(ctx, kind); };
   const fail = (e) => { toast('Không lưu được: ' + e.message, 'error', 7000); };
 
   document.getElementById('r-add').addEventListener('click', async () => {
     const f = await pickHtmlFile(); if (!f) return;
     const title = readingTitleOf(f.html, f.name);
     const maxSort = lessons.reduce((m, l) => Math.max(m, l.sort_order || 0), 0);
-    const { error } = await sb.from('reading_lessons').insert({ title, description: readingDescOf(f.html), html: f.html, sort_order: maxSort + 1 });
+    const { error } = await sb.from('reading_lessons').insert({ title, description: readingDescOf(f.html), html: f.html, sort_order: maxSort + 1, kind });
     if (error) { fail(error); return; }
     toast(`Đã thêm “${title}”. Bấm tên lớp để mở bài cho học sinh.`, 'ok', 5000); reload();
   });
