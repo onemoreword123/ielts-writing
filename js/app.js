@@ -1,11 +1,11 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612291832';
+import { SUPABASE_URL, SUPABASE_KEY, SITE_NAME, STUDENT_EMAIL_DOMAIN } from './config.js?v=202612291838';
 import {
   CRITERIA, tagLabel, countWords, esc, fmtDuration, fmtDate, fmtBand,
   buildSegments, applyCorrections, aggregateErrors,
   chartBounds, analyzeChart, niceStep, DEGREE_WORDS, analyzeSlice, analyzeCell, isAverageRow,
-} from './core.js?v=202612291832';
-import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612291832';
+} from './core.js?v=202612291838';
+import { feedbackHTML, feedbackLegendHTML, wireFeedback, cleanPaste } from './feedback.js?v=202612291838';
 
 // =====================================================================
 //  KHỞI TẠO
@@ -411,7 +411,7 @@ function viewAuth() {
 // =====================================================================
 // Phần dành cho giáo viên (chấm bài, đề, lớp, mẫu câu, bài mẫu) nằm ở teacher.js,
 // chỉ tải khi giáo viên mở các trang đó → học sinh không phải tải phần này.
-const loadTeacher = () => import('./teacher.js?v=202612291832');
+const loadTeacher = () => import('./teacher.js?v=202612291838');
 const T = (name) => async (ctx) => (await loadTeacher())[name](ctx);
 const routes = [
   [/^#\/?$/, 'any', homeRedirect],
@@ -661,7 +661,13 @@ button:focus-visible,[tabindex]:focus-visible{outline-color:var(--mint)!importan
 // Luyện thêm (Task 2): cùng giao diện nhưng tông tím lavender
 const READING_PURPLE = `:root,:root[data-theme]{--ink:#26215C;--mut:#5B5790;--line:#E3E0FB;--card:#F5F4FE;--blue:#EEEDFE;--acc:#534AB7;--ok:#1F8A4C;--hl:#E1DEFB;--mint:#7F77DD}
 html,body{color:var(--ink)}
-h3 .n,.toc a.done,.toc a:hover{background:#EEEDFE!important;color:#3C3489}`;
+h3 .n,.toc a.done,.toc a:hover{background:#EEEDFE!important;color:#3C3489}
+body{font-size:18px!important}
+p,li,.sub,.lead,.q .vn,.res,.f div,.w .vi,textarea,input,button{font-size:18px!important}
+h1{font-size:34px!important}h2{font-size:24px!important}h3{font-size:19px!important}
+small,.note,.time,.toc a,.prog,.kick,.ask,.tool,.w .ex,.w .key,.res .lb,.fc small{font-size:16px!important}
+.w .en{font-size:20px!important}.score{font-size:18px!important}
+.f div{color:#B42318!important;background:#FFF4F3!important;border-left-color:#E24B4A!important}`;
 
 // Script chèn vào đầu bài học: lưu bài làm theo từng tài khoản, báo điểm, sửa link mục lục, chặn sao chép
 function readingShim(prefix, noCopy, purple) {
